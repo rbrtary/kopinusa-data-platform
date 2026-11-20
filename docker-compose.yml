@@ -78,6 +78,30 @@ services:
       dw-db: { condition: service_healthy }
     restart: "no"
 
+  # ---------------- JALUR REALTIME (speed layer) ----------------
+  rt-processor:                 # LISTEN/NOTIFY -> validasi -> Data Warehouse
+    image: kopinusa-python:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: python -m realtime.processor
+    environment: &rt-env
+      POS_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@pos-db:5432/kopinusa_pos
+      DW_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/kopinusa_dw
+    depends_on:
+      etl: { condition: service_completed_successfully }
+    restart: unless-stopped
+
+  pos-simulator:                # kasir simulasi: transaksi baru tiap 2-6 detik
+    image: kopinusa-python:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: python -m realtime.pos_simulator
+    environment:
+      <<: *rt-env
+      RT_MIN: "2"
+      RT_MAX: "6"
+    depends_on:
+      rt-processor: { condition: service_started }
+    restart: unless-stopped
+
 volumes:
   pos_data:
   dw_data:
