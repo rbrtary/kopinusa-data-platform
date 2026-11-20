@@ -22,8 +22,9 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
 ## Menjalankan (tahap sumber data)
 
 ```bash
-docker compose up -d --build        # pos-db, mongo, dw-db + seed (generator data sumber)
+docker compose up -d --build        # pos-db, mongo, dw-db + seed (data sumber) + etl (pipeline batch)
 docker compose logs -f seed         # tunggu sampai muncul "Sumber data siap."
+docker compose logs -f etl          # tunggu sampai muncul "Selesai: run #... SUCCESS"
 ```
 
 Seed membangkitkan data S1–S4 secara deterministik (`SEED=2026`) lalu mengisi

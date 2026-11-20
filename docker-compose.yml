@@ -63,6 +63,21 @@ services:
       mongo: { condition: service_healthy }
     restart: "no"
 
+  # ---------------- PIPELINE BATCH (ETL) ----------------
+  etl:
+    image: kopinusa-python:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: python -m pipeline.batch --full
+    environment:
+      POS_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@pos-db:5432/kopinusa_pos
+      DW_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/kopinusa_dw
+      MONGO_URI: mongodb://mongo:27017
+    volumes: [./data:/app/data, ./datalake:/app/datalake]
+    depends_on:
+      seed: { condition: service_completed_successfully }
+      dw-db: { condition: service_healthy }
+    restart: "no"
+
 volumes:
   pos_data:
   dw_data:
