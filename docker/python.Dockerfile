@@ -5,3 +5,5 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
 COPY . .
+# Container berjalan sebagai user biasa (UID host), jadi kode harus bisa dibaca semua user
+RUN chmod -R a+rX /app

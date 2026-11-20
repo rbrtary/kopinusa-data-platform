@@ -212,7 +212,7 @@ terhitung dua kali; batch malam hari sekaligus mengoreksi (rekonsiliasi) hasil j
 | MongoDB untuk ulasan (S4) | tabel PostgreSQL | dokumen ulasan dari banyak platform punya struktur berbeda; skema fleksibel (*schema-on-read*); sesuai prinsip *polyglot persistence* (materi Basis Data Enterprise) |
 | Data Lake filesystem + Parquet | MinIO/S3 | sederhana & dapat direplikasi; Parquet kolumnar dan terkompresi; raw disimpan untuk audit dan pemrosesan ulang |
 | Apache Airflow | cron, NiFi | DAG terlihat jelas, retry, jadwal, log per task; standar industri; disebut di brief |
-| LISTEN/NOTIFY + outbox | Apache Kafka | volume ± 1–3 transaksi/detik cukup ditangani PostgreSQL; Kafka untuk ribuan event/detik = rencana pengembangan. NOTIFY tidak tahan banting jika listener mati → ditutup dengan **tabel outbox** + rekonsiliasi batch |
+| LISTEN/NOTIFY + outbox | Apache Kafka | volume puncak KopiNusa hanya ratusan transaksi per jam — jauh di bawah kemampuan PostgreSQL; Kafka baru sepadan untuk ribuan event per detik (rencana pengembangan). NOTIFY tidak tahan banting jika listener mati → ditutup dengan **tabel outbox** + rekonsiliasi batch |
 | Streamlit | Power BI, Metabase | dashboard sebagai kode (tersimpan di Git, ter-replikasi), berjalan di Linux, interaktif; Power BI Desktop hanya Windows dan file `.pbix` sulit direplikasi |
 | Docker Compose | instalasi manual | satu perintah untuk dosen; versi terkunci; hasil identik |
 
