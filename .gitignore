@@ -1,0 +1,25 @@
+# Rahasia — jangan pernah di-commit
+.env
+
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+venv/
+.pytest_cache/
+.ipynb_checkpoints/
+
+# Keluaran pipeline (bisa dibangkitkan ulang secara deterministik)
+datalake/bronze/*
+datalake/silver/*
+datalake/quarantine/*
+!datalake/**/.gitkeep
+
+# Airflow runtime
+airflow/logs/
+airflow/*.db
+
+# Editor & OS
+.vscode/
+.idea/
+.DS_Store

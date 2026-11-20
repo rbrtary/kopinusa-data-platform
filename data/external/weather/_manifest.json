@@ -1,0 +1,140 @@
+{
+  "source_id": "S5",
+  "source_name": "Open-Meteo Historical Weather API (ERA5 reanalysis)",
+  "endpoint": "https://archive-api.open-meteo.com/v1/archive",
+  "license": "CC BY 4.0 - Weather data by Open-Meteo.com",
+  "period": {
+    "start": "2026-05-01",
+    "end": "2026-10-31",
+    "timezone": "Asia/Jakarta"
+  },
+  "hourly_variables": [
+    "temperature_2m",
+    "relative_humidity_2m",
+    "precipitation",
+    "rain",
+    "weather_code"
+  ],
+  "daily_variables": [
+    "weather_code",
+    "temperature_2m_max",
+    "temperature_2m_min",
+    "temperature_2m_mean",
+    "precipitation_sum",
+    "rain_sum",
+    "precipitation_hours"
+  ],
+  "files": [
+    {
+      "city": "semarang",
+      "latitude": -6.99,
+      "longitude": 110.42,
+      "file": "open_meteo_semarang_2026-05-01_2026-10-31.json",
+      "url": "https://archive-api.open-meteo.com/v1/archive?latitude=-6.99&longitude=110.42&start_date=2026-05-01&end_date=2026-10-31&hourly=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,rain_sum,precipitation_hours&timezone=Asia/Jakarta",
+      "fetched_at_utc": "2026-11-20T14:28:21+00:00",
+      "bytes": 181770,
+      "sha256": "18e36c44d7ecb00ad50bba6449d3550346d3c818141ad62c81310d58093b3b90",
+      "quality_check": {
+        "expected_days": 184,
+        "received_days": 184,
+        "expected_hours": 4416,
+        "received_hours": 4416,
+        "null_hourly": {
+          "temperature_2m": 0,
+          "relative_humidity_2m": 0,
+          "precipitation": 0,
+          "rain": 0,
+          "weather_code": 0
+        },
+        "null_daily": {
+          "weather_code": 0,
+          "temperature_2m_max": 0,
+          "temperature_2m_min": 0,
+          "temperature_2m_mean": 0,
+          "precipitation_sum": 0,
+          "rain_sum": 0,
+          "precipitation_hours": 0
+        },
+        "temperature_min_c": 21.0,
+        "temperature_max_c": 38.1,
+        "rainy_days_ge_1mm": 51,
+        "temperature_out_of_range": 0,
+        "complete": true
+      }
+    },
+    {
+      "city": "surakarta",
+      "latitude": -7.57,
+      "longitude": 110.82,
+      "file": "open_meteo_surakarta_2026-05-01_2026-10-31.json",
+      "url": "https://archive-api.open-meteo.com/v1/archive?latitude=-7.57&longitude=110.82&start_date=2026-05-01&end_date=2026-10-31&hourly=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,rain_sum,precipitation_hours&timezone=Asia/Jakarta",
+      "fetched_at_utc": "2026-11-20T14:28:24+00:00",
+      "bytes": 181782,
+      "sha256": "676307fabe8ecc5aea247191634c9adc5e9bbd1043b872bdf83f5f9a61c48519",
+      "quality_check": {
+        "expected_days": 184,
+        "received_days": 184,
+        "expected_hours": 4416,
+        "received_hours": 4416,
+        "null_hourly": {
+          "temperature_2m": 0,
+          "relative_humidity_2m": 0,
+          "precipitation": 0,
+          "rain": 0,
+          "weather_code": 0
+        },
+        "null_daily": {
+          "weather_code": 0,
+          "temperature_2m_max": 0,
+          "temperature_2m_min": 0,
+          "temperature_2m_mean": 0,
+          "precipitation_sum": 0,
+          "rain_sum": 0,
+          "precipitation_hours": 0
+        },
+        "temperature_min_c": 20.0,
+        "temperature_max_c": 38.5,
+        "rainy_days_ge_1mm": 52,
+        "temperature_out_of_range": 0,
+        "complete": true
+      }
+    },
+    {
+      "city": "yogyakarta",
+      "latitude": -7.8,
+      "longitude": 110.37,
+      "file": "open_meteo_yogyakarta_2026-05-01_2026-10-31.json",
+      "url": "https://archive-api.open-meteo.com/v1/archive?latitude=-7.8&longitude=110.37&start_date=2026-05-01&end_date=2026-10-31&hourly=temperature_2m,relative_humidity_2m,precipitation,rain,weather_code&daily=weather_code,temperature_2m_max,temperature_2m_min,temperature_2m_mean,precipitation_sum,rain_sum,precipitation_hours&timezone=Asia/Jakarta",
+      "fetched_at_utc": "2026-11-20T14:28:28+00:00",
+      "bytes": 182006,
+      "sha256": "50cef20c90b23e7a9d39a66e0f35f7848ed5db5b14cd6682c680d74cd3fd57e1",
+      "quality_check": {
+        "expected_days": 184,
+        "received_days": 184,
+        "expected_hours": 4416,
+        "received_hours": 4416,
+        "null_hourly": {
+          "temperature_2m": 0,
+          "relative_humidity_2m": 0,
+          "precipitation": 0,
+          "rain": 0,
+          "weather_code": 0
+        },
+        "null_daily": {
+          "weather_code": 0,
+          "temperature_2m_max": 0,
+          "temperature_2m_min": 0,
+          "temperature_2m_mean": 0,
+          "precipitation_sum": 0,
+          "rain_sum": 0,
+          "precipitation_hours": 0
+        },
+        "temperature_min_c": 19.2,
+        "temperature_max_c": 37.4,
+        "rainy_days_ge_1mm": 58,
+        "temperature_out_of_range": 0,
+        "complete": true
+      }
+    }
+  ]
+}
