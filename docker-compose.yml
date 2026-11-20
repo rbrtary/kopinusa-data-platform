@@ -1,0 +1,69 @@
+# KopiNusa Integrated Data Platform
+# Jalankan:  docker compose up -d --build      Hentikan:  docker compose down
+name: kopinusa
+
+x-pg-env: &pg-env
+  POSTGRES_USER: ${POSTGRES_USER:-postgres}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-kopinusa}
+  TZ: Asia/Jakarta
+  PGTZ: Asia/Jakarta
+
+services:
+  # ---------------- SUMBER DATA ----------------
+  pos-db:                       # S1 - POS modern (OLTP) + trigger realtime
+    image: postgres:17-alpine
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: kopinusa_pos
+    ports: ["5433:5432"]
+    volumes:
+      - pos_data:/var/lib/postgresql/data
+      - ./sql/pos:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kopinusa_pos"]
+      interval: 5s
+      retries: 20
+
+  mongo:                        # S4 - ulasan pelanggan (dokumen)
+    image: mongo:8.0
+    ports: ["27017:27017"]
+    volumes: [mongo_data:/data/db]
+    healthcheck:
+      test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
+      interval: 5s
+      retries: 20
+
+  # ---------------- REPOSITORY ----------------
+  dw-db:                        # Data Warehouse + gov + rt
+    image: postgres:17-alpine
+    environment:
+      <<: *pg-env
+      POSTGRES_DB: kopinusa_dw
+    ports: ["5434:5432"]
+    volumes:
+      - dw_data:/var/lib/postgresql/data
+      - ./sql/dw:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kopinusa_dw"]
+      interval: 5s
+      retries: 20
+
+  # ---------------- PEMBANGKIT DATA SUMBER (sekali jalan) ----------------
+  seed:
+    build: { context: ., dockerfile: docker/python.Dockerfile }
+    image: kopinusa-python:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: sh -c "python -m generator.generate > /dev/null && python -m generator.load_sources"
+    environment:
+      POS_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@pos-db:5432/kopinusa_pos
+      MONGO_URI: mongodb://mongo:27017
+    volumes: [./data:/app/data]
+    depends_on:
+      pos-db: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+    restart: "no"
+
+volumes:
+  pos_data:
+  dw_data:
+  mongo_data:

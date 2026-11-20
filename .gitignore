@@ -23,3 +23,6 @@ airflow/*.db
 .vscode/
 .idea/
 .DS_Store
+
+# Keluaran generator (dibangkitkan ulang secara deterministik dari SEED)
+data/sources/

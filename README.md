@@ -19,6 +19,17 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
   katalog metadata, lineage, audit trail.
 - **Dashboard**: Streamlit — deskriptif, diagnostik, prediktif (regresi), preskriptif.
 
+## Menjalankan (tahap sumber data)
+
+```bash
+docker compose up -d --build        # pos-db, mongo, dw-db + seed (generator data sumber)
+docker compose logs -f seed         # tunggu sampai muncul "Sumber data siap."
+```
+
+Seed membangkitkan data S1–S4 secara deterministik (`SEED=2026`) lalu mengisi
+PostgreSQL POS dan MongoDB. Ringkasan jumlah baris dan "penyakit data" yang ditanam:
+`data/sources/_generation_report.json`.
+
 ## Dokumentasi
 
 | Dokumen | Isi |
