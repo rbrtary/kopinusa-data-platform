@@ -618,14 +618,14 @@ data 2026; eksekusi sungguhan dengan tanggal simulasi ditolak. Setiap eksekusi t
 
 ```
 kopinusa-data-platform/
-├── docker-compose.yml · .env.example · Makefile · README.md
+├── docker-compose.yml · .env.example · README.md
 ├── docker/            python.Dockerfile (seed/etl/realtime/dashboard) · airflow.Dockerfile
 ├── sql/pos/           skema sumber S1 + trigger & outbox realtime
 ├── sql/dw/            00 skema · 01 ref & gov · 02 star schema · 03 realtime
 │                      04 governance (role, RLS, privasi, audit, retensi) · 05 data mart
 │                      06 hak akses (GRANT) + katalog metadata
 ├── generator/         pembangkit data sumber ber-seed
-├── pipeline/          batch (ETL) · quality · mdm · nlp · retention · checks (pemeriksaan DAG) · common
+├── pipeline/          batch (ETL) · quality · mdm · nlp · retention · checks (pemeriksaan DAG & verifikasi replikasi) · common
 ├── realtime/          processor (LISTEN/NOTIFY) · pos_simulator · report
 ├── scripts/           fetch_weather.py · demo/ (skrip bukti governance & mart, screenshot 11–17)
 │                      maintenance/ (pembersihan sekali jalan)
@@ -636,26 +636,33 @@ kopinusa-data-platform/
 ├── data/external/     snapshot S5 (riil) + kalender libur
 ├── data/sources/      keluaran generator (Excel, JSON)
 ├── datalake/          bronze/ silver/ quarantine/
-├── tests/             pytest + verifikasi replikasi (angka yang diharapkan)
-└── docs/              BLUEPRINT, SETUP_LAPTOP, INSTALL, DATA_DICTIONARY
+└── docs/              BLUEPRINT, SETUP_LAPTOP, INSTALL, diagram_arsitektur.py
+                       (kamus data = gov.v_column_catalog, tampil di dashboard Tata Kelola → Katalog)
 ```
 
 ---
 
-## 14. Rencana pengujian (dijalankan di Tahap 3)
+## 14. Pengujian — rencana & hasil
 
-| Uji | Cara | Lulus jika |
-|---|---|---|
-| Fungsional end-to-end | jalankan DAG penuh | semua task hijau; 5 sumber masuk DW |
-| Rekonsiliasi | jumlah baris sumber = DW + karantina + duplikat yang dibuang | selisih 0 |
-| Kualitas data | skor sebelum vs sesudah per dimensi | atribut kritis ≥ 98% sesudah |
-| Realtime: latensi | selisih waktu commit vs diterima processor | p95 < 100 ms (kategori materi dosen) |
-| Realtime: integritas | jumlah transaksi POS = event outbox = baris DW | sama persis |
-| Realtime: ketahanan | matikan processor, masukkan transaksi, nyalakan lagi | tidak ada event hilang (outbox) |
-| Realtime: beban | simulator ribuan transaksi; `pg_notification_queue_usage()` | antrean aman, tanpa error |
-| Akses | login sebagai `mgr_smg02`, `kn_marketing`, `kn_auditor` | hanya data yang diizinkan terlihat; PII termasking |
-| Prediksi | data latih Mei–Sep, uji Oktober | MAE/MAPE dilaporkan |
-| Replikasi | clone bersih → `docker compose up` → `make verify` | checksum & angka verifikasi identik |
+Seluruh uji dijalankan pada 20–21 Nov 2026 di laptop pengembang (Ubuntu 26.04, Docker Compose).
+Kolom *Bukti* merujuk nomor screenshot di `dokumen/screenshot/KETERANGAN.md`.
+
+| Uji | Cara | Lulus jika | Hasil | Bukti |
+|---|---|---|---|---|
+| Fungsional end-to-end | DAG Airflow penuh (5 task) | semua task hijau; 5 sumber masuk DW | ✅ 5 task Success dalam 1 menit; S1–S5 termuat (263.390 transaksi, 4.274 ulasan, cuaca 13.248 jam) | 06, 07, 32 |
+| Rekonsiliasi sumber → DW | baris sumber = bersih + karantina + duplikat dibuang (`gov.etl_step_log`) | selisih 0 | ✅ S1: 162.146 = 161.364 + 295 karantina + 487 dobel; S2: 113.036 = 111.883 + 232 karantina + 921 baris kosong/ringkasan/dobel; S4: 4.365 = 4.274 + 21 karantina + 70 dobel | 06, Lineage dashboard |
+| Rekonsiliasi DW → mart | `pipeline.checks freshness` (5 ukuran) | selisih 0 | ✅ selisih 0 pada kelima ukuran | 17, 34, 37 |
+| Kualitas data | skor raw vs clean per dimensi (`gov.dq_result`) | aturan kritis ≥ ambang sesudah pembersihan | ✅ 0 aturan kritis gagal; rata-rata 86,23% → 98,46%; Consistency 57,8% → 100% | 28, 33 |
+| Realtime: latensi | commit POS → diterima processor | p95 < 100 ms | ✅ median 2,00 ms, p95 2,81 ms (uji beban); p95 ujung-ke-ujung 16,56 ms (dashboard) | 10, 20, 23 |
+| Realtime: integritas | transaksi POS = event outbox = baris DW + ditolak | sama persis | ✅ 1.103 = 1.103 = 1.082 + 21 (1 dikoreksi batch sebagai dobel) | 20 |
+| Realtime: ketahanan | matikan processor, kasir tetap bertransaksi, nyalakan lagi | tidak ada event hilang | ✅ 40 event tertunda diproses lewat *catch-up* outbox | 09 |
+| Realtime: beban | burst 300 transaksi; `pg_notification_queue_usage()` | antrean aman, tanpa error | ✅ 300 transaksi sekaligus, antrean NOTIFY 0% dari kapasitas, T01 = 100% | 10 |
+| Konsistensi batch vs realtime | aturan V03 di kedua jalur; batch menjadi penentu akhir | tidak ada transaksi ditolak batch tetapi tersimpan dari realtime | ✅ setelah perbaikan; koreksi dicatat di `rt.batch_correction` | 18, 19 |
+| Akses & privasi | query sama sebagai 11 persona; PII; hak dihapus | hanya data yang diizinkan terlihat | ✅ RLS 1 gerai per manajer, PII mentah ditolak semua persona, akses PII tercatat audit | 11–14, 29, 30 |
+| Retensi | dry-run RP01–RP07 "seandainya 1-12-2029" | menghitung tanpa menghapus; eksekusi palsu ditolak | ✅ | 15 |
+| Prediksi | regresi linear, latih Mei–Sep, uji 31 hari terakhir | MAE/MAPE dilaporkan | ✅ MAPE 4,9–7,7% per gerai; SMG02 7,2% setelah fitur libur kampus | 27 |
+| Orkestrasi: kegagalan sumber | MongoDB dimatikan lalu DAG dipicu | ETL tidak berjalan, run ditandai gagal | ✅ `cek_sumber` gagal setelah 3 percobaan; 4 task *upstream_failed* (Try 0) | 35, 35b |
+| Replikasi | clone bersih GitHub → `docker compose -p knuji up -d --build` → `python -m pipeline.checks replikasi` | 10 ukuran data identik, 5 aturan tata kelola, mart selisih 0 | ✅ LULUS (juga di clone bersih lingkungan uji terpisah) | 37 |
 
 ---
 
@@ -693,7 +700,7 @@ dipakai di **semua** dokumen dan video. Rencananya:
 | F. Governance (owner, steward, akses, retensi, metadata) | §12.1–§12.5 | §12 |
 | Implementasi nyata: diambil → ditransformasi → tersimpan → **analitik realtime** → insight | jalur batch + realtime, dashboard live | §8, §11 |
 | **A:** arsitektur jelas & terdokumentasi | pemetaan ke diagram dosen + Lambda + ADR | §7 |
-| **A:** prototipe berjalan & dapat direplikasi | Docker Compose, seed tetap, snapshot, `make verify` | §13, §14 |
+| **A:** prototipe berjalan & dapat direplikasi | Docker Compose, seed tetap, snapshot cuaca di repo, `python -m pipeline.checks replikasi` (LULUS dari clone bersih) | §13, §14, `docs/INSTALL.md` |
 | Deliverable 1–7 | lihat peta dokumen | §17 |
 
 ---

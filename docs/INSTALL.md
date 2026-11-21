@@ -1,8 +1,9 @@
 # Panduan Instalasi & Replikasi — KopiNusa Integrated Data Platform
 
 Panduan ini menjalankan seluruh platform dari nol di komputer lain dan **membuktikan** hasilnya
-identik dengan lingkungan pengembang. Waktu yang dibutuhkan ± 15–20 menit (sebagian besar
-mengunduh image Docker dan paket Python pada percobaan pertama).
+identik dengan lingkungan pengembang. Waktu yang dibutuhkan ± 20–30 menit pada percobaan pertama
+(build image ± 6 menit, seed ± 5 menit, ETL penuh ± 5–15 menit tergantung spesifikasi komputer).
+Selama itu `docker compose up` terlihat diam — itu normal, Docker sedang menunggu tiap tahap selesai.
 
 **Ringkasnya, tiga perintah:**
 
@@ -58,13 +59,14 @@ Yang terjadi, berurutan dan otomatis (Docker menunggu tiap tahap selesai/sehat):
 
 ```
 pos-db, mongo, dw-db  (sistem sumber + Data Warehouse, menunggu "healthy")
-   └─► seed           membangkitkan data sumber S1–S4 (SEED=2026) lalu mengisi POS & MongoDB  ± 1 menit
-         └─► etl      batch penuh: extract → DQ → transform + MDM + NLP → load DW → data mart  ± 2–5 menit
+   └─► seed           membangkitkan data sumber S1–S4 (SEED=2026) lalu mengisi POS & MongoDB  ± 1–5 menit
+         └─► etl      batch penuh: extract → DQ → transform + MDM + NLP → load DW → data mart  ± 5–15 menit
                └─► rt-processor + pos-simulator   jalur realtime (transaksi live tiap 2–6 detik)
 dashboard             Streamlit di http://localhost:8501
 ```
 
-Pantau sampai kedua pesan berikut muncul (tekan `Ctrl+C` untuk keluar dari log; container tetap berjalan):
+Pantau sampai kedua pesan berikut muncul. `logs -f` terus menunggu baris baru walaupun container
+sudah selesai, jadi setelah pesan itu muncul tekan `Ctrl+C` (container tidak ikut berhenti):
 
 ```bash
 docker compose logs -f seed     # tunggu: "Sumber data siap."
@@ -199,8 +201,25 @@ Semua kasus di bawah benar-benar terjadi selama pengembangan.
 
 ## 9. Catatan uji replikasi
 
-Uji dilakukan dari *clone* bersih GitHub (commit `8cc408e`, 21 Nov 2026) ke database kosong:
-seed selesai dalam ± 1 menit, batch penuh ± 2 menit, dan `pipeline.checks replikasi` menghasilkan
-**LULUS** dengan angka identik dengan laptop pengembang (screenshot 04, 07, 22 di laporan):
+Dua uji dari *clone* bersih GitHub ke database kosong, 21 Nov 2026:
+
+| Uji | Lingkungan | Durasi | Hasil `pipeline.checks replikasi` |
+|---|---|---|---|
+| 1 | lingkungan uji terpisah, commit `8cc408e` | seed ± 1 menit, ETL ± 2 menit | **LULUS** |
+| 2 | laptop pengembang (Ubuntu 26.04, 16 GB RAM), commit `aed33cf`, proyek terpisah `docker compose -p knuji` | build ± 6 menit, seed ± 5 menit, ETL ± 14 menit | **LULUS** (screenshot 37) |
+
+Kedua uji menghasilkan angka identik dengan instalasi pengembang (screenshot 04, 07, 22):
 162.146 transaksi POS, 263.390 transaksi di Data Warehouse, Rp13.366.379.000 pendapatan kotor
-Mei–Oktober, 6.100 pelanggan *golden record*, dan skor DQ raw 86,23%.
+Mei–Oktober, 6.100 pelanggan *golden record*, dan skor DQ raw 86,23%. Pada uji 2, 255 transaksi
+realtime sudah masuk selama pengujian dan verifikasi tetap LULUS (data live dikecualikan).
+
+Untuk mengulang uji ini tanpa mengganggu instalasi utama (port harus bebas):
+
+```bash
+docker compose --profile airflow stop                 # di folder instalasi utama
+git clone https://github.com/rbrtary/kopinusa-data-platform.git ~/kn-uji-replikasi
+cd ~/kn-uji-replikasi
+docker compose -p knuji up -d --build
+docker compose -p knuji run --rm --no-deps etl python -m pipeline.checks replikasi
+docker compose -p knuji down -v && cd ~ && rm -rf ~/kn-uji-replikasi   # bersihkan
+```
