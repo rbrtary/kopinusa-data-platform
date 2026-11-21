@@ -152,7 +152,7 @@ outlet X jam 16–19", "aktifkan promo delivery saat prakiraan hujan".
 | ID | Sistem sumber | Teknologi & format | Jenis data | Pemilik | Cara ekstraksi | Frekuensi | Volume target (Mei–Okt 2026) |
 |---|---|---|---|---|---|---|---|
 | S1 | POS modern (4 outlet) | PostgreSQL `kopinusa_pos` | Terstruktur | Operasional | SQL inkremental (watermark) + **realtime** trigger NOTIFY | realtime & harian | ± 160 rb transaksi |
-| S2 | Kasir lama (SLO02, YGY01) | file `.xlsx` bulanan | Terstruktur, kotor | Operasional | baca file baru di folder landing | bulanan/harian | ± 55 rb transaksi |
+| S2 | Kasir lama (SLO02, YGY01) | file `.xlsx` bulanan | Terstruktur, kotor | Operasional | baca file baru di folder landing | bulanan/harian | ± 63 rb transaksi (112 rb baris item) |
 | S3 | Portal merchant GoFood & GrabFood | file `.json` bulanan, skema berbeda per platform | Semi-terstruktur | Keuangan | parsing JSON bersarang | bulanan | ± 39 rb pesanan |
 | S4 | Agregator ulasan (Google Maps, GoFood, GrabFood) | MongoDB `kopinusa_cx.reviews` | **Tidak terstruktur** (teks bebas) | Marketing & CX | query MongoDB inkremental | harian | ± 4.000 ulasan |
 | S5 | Data eksternal | REST API Open-Meteo (JSON) + kalender libur SKB 3 Menteri (CSV) | Semi-terstruktur, **riil** | Tim Data | HTTP GET → snapshot | sekali + saat perlu | 3 kota × 184 hari × 24 jam |
