@@ -4,8 +4,8 @@ Enterprise Data System end-to-end untuk jaringan kedai kopi multi-outlet (perusa
 Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono (24.K3.0012).
 
 > Status: **Tahap 2 — prototipe**. Sudah berjalan: sumber data S1–S5, ETL batch + DQ + MDM + NLP,
-> Data Warehouse, jalur realtime, tata kelola (governance) + data mart. Berikutnya: dashboard &
-> Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
+> Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman.
+> Berikutnya: orkestrasi Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
 
 ## Ringkasnya
 
@@ -23,7 +23,7 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
 ## Menjalankan
 
 ```bash
-docker compose up -d --build        # pos-db, mongo, dw-db + seed + etl + rt-processor + pos-simulator
+docker compose up -d --build        # pos-db, mongo, dw-db + seed + etl + rt-processor + pos-simulator + dashboard
 docker compose logs -f seed         # tunggu sampai muncul "Sumber data siap."
 docker compose logs -f etl          # tunggu sampai muncul "Selesai: run #... SUCCESS"
 ```
@@ -53,6 +53,31 @@ docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/
 docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/17_data_mart.sql
 docker compose run --rm --no-deps etl python -m pipeline.retention --as-of 2029-12-01   # retensi (dry-run)
 ```
+
+### Dashboard
+
+```bash
+docker compose up -d --no-deps dashboard     # lalu buka http://localhost:8501
+```
+
+Pilih **persona** di sidebar (Direktur, Manajer Gerai, Marketing & CX, Keuangan, Data Steward,
+Auditor). Aplikasi login sebagai `kn_dashboard` (tanpa hak sendiri) lalu berganti persona dengan
+`SET ROLE`, sehingga hak akses, Row-Level Security, dan masking ditegakkan oleh PostgreSQL. Bagian
+yang tidak boleh dilihat persona tersebut tampil sebagai peringatan 🔒 dari database.
+
+| Halaman | Pertanyaan bisnis | Level analitik |
+|---|---|---|
+| Ringkasan Eksekutif | BQ2 gerai & kanal yang tumbuh | deskriptif |
+| Monitoring Realtime | BQ1 penjualan hari ini, saat ini | deskriptif (live, segar tiap 3 detik) |
+| Operasional & Jam Sibuk | BQ3 jam sibuk & SLA 8 menit | diagnostik |
+| Menu Engineering | BQ4 menu andalan & beban | diagnostik |
+| Suara Pelanggan | BQ6 keluhan × waktu tunggu POS (hybrid) | diagnostik |
+| Cuaca, Prediksi & Rekomendasi | BQ5 efek cuaca · BQ7 prediksi 7 hari | prediktif & preskriptif |
+| Kualitas Data | BQ8 skor DQ sebelum/sesudah | tata kelola |
+| Tata Kelola Data | katalog, lineage, simulasi akses, privasi, retensi, audit | tata kelola |
+
+Setelah mengubah kode atau `requirements.txt`: `docker compose build` lalu
+`docker compose up -d --no-deps dashboard`.
 
 ## Dokumentasi
 

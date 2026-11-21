@@ -103,6 +103,20 @@ services:
       rt-processor: { condition: service_started }
     restart: unless-stopped
 
+  # ---------------- DASHBOARD (lapisan analitik) ----------------
+  dashboard:                    # Streamlit -> http://localhost:8501
+    image: kopinusa-python:latest
+    user: "${HOST_UID:-1000}:${HOST_GID:-1000}"
+    command: streamlit run dashboard/app.py --server.port 8501 --server.address 0.0.0.0
+    environment:
+      # login sebagai kn_dashboard (tanpa hak sendiri); hak akses mengikuti persona lewat SET ROLE
+      DASHBOARD_DSN: postgresql://kn_dashboard:${DASHBOARD_DB_PASSWORD:-kopinusa_dash}@dw-db:5432/kopinusa_dw
+      HOME: /tmp                # user host tidak punya home di container; Streamlit menulis cache ke $HOME
+    ports: ["8501:8501"]
+    depends_on:                 # sengaja hanya dw-db: menyalakan ulang dashboard tidak memicu ETL ulang
+      dw-db: { condition: service_healthy }
+    restart: unless-stopped
+
 volumes:
   pos_data:
   dw_data:

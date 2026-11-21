@@ -431,7 +431,7 @@ Brief mewajibkan minimal 3 dimensi; kita mengukur **keenam** dimensi dari materi
 |---|---|---|
 | Deskriptif | apa yang terjadi? | ringkasan eksekutif, live monitor |
 | Diagnostik | mengapa terjadi? | drill-down jam sibuk × waktu tunggu; korelasi keluhan "antre/lama" dengan beban jam sibuk; efek hujan |
-| Prediktif | apa yang akan terjadi? | **regresi linear** (materi DW & BI) pendapatan harian per outlet dengan fitur hari, libur, gajian, suhu, hujan; dievaluasi MAE/MAPE |
+| Prediktif | apa yang akan terjadi? | **regresi linear** (materi DW & BI) pendapatan harian per outlet dengan fitur hari, libur, gajian, suhu, hujan, tren (+ libur semester untuk gerai area kampus); latih Mei–Sep, uji 31 hari terakhir; dievaluasi MAE/MAPE |
 | Preskriptif | apa yang harus dilakukan? | rekomendasi berbasis aturan + simulasi *what-if* (geser suhu/hujan → perkiraan permintaan minuman dingin & delivery) |
 
 ### 11.3 Halaman dashboard (Streamlit)
@@ -447,6 +447,22 @@ Brief mewajibkan minimal 3 dimensi; kita mengukur **keenam** dimensi dari materi
 | 6 | Cuaca, Prediksi & Rekomendasi | BQ5, BQ7 | Prediktif & Preskriptif |
 | 7 | Kualitas Data | BQ8 | — |
 | 8 | Tata Kelola Data — katalog, lineage, simulasi hak akses (RLS), audit, retensi | — | — |
+
+**Cara kerja keamanan dashboard.** Aplikasi login sebagai `kn_dashboard` (LOGIN NOINHERIT, tanpa
+hak sendiri). Setiap query dijalankan di dalam transaksi dengan `SET LOCAL ROLE <persona>`;
+persona Manajer Gerai memakai akun `mgr_<outlet>` sehingga RLS hanya meloloskan gerainya. Dashboard
+tidak memfilter data sendiri: jika persona tidak berhak, PostgreSQL menolak (`permission denied`)
+dan halaman menampilkan peringatan 🔒. Koneksi memakai `application_name = kopinusa_dashboard`
+sehingga akses PII lewat dashboard tercatat di `gov.audit_log` lengkap dengan persona dan aplikasinya.
+
+**Temuan saat membangun model prediksi (bahan Laporan Akhir).** Versi pertama model untuk SMG02
+(Tembalang, area kampus) menyimpulkan bahwa *hujan menaikkan pendapatan* — bertentangan dengan
+gerai lain. Penyebabnya *omitted variable bias*: Juli–Agustus adalah libur semester (mahasiswa
+pulang, pendapatan turun ± 30%) dan kebetulan musim kemarau, sehingga model "menuduh" cuaca kering
+sebagai penyebab penurunan. Setelah fitur `libur_kampus` ditambahkan untuk gerai ber-`area_type =
+campus` (kalender akademik di `dashboard/lib.py`), koefisien hujan SMG02 menjadi −Rp182 rb per jam
+hujan (searah dengan gerai lain), efek libur semester terukur −Rp3,95 jt/hari, dan MAPE turun dari
+8,2% menjadi 7,2%. Pelajaran: korelasi pada data observasi bisa menyesatkan tanpa konteks bisnis.
 
 ---
 
@@ -566,7 +582,9 @@ kopinusa-data-platform/
 ├── scripts/           fetch_weather.py · demo/ (skrip bukti governance & mart, screenshot 11–17)
 │                      maintenance/ (pembersihan sekali jalan)
 ├── airflow/dags/      DAG kopinusa_daily_batch
-├── dashboard/         aplikasi Streamlit
+├── dashboard/         aplikasi Streamlit: app.py (navigasi + persona) · lib.py (koneksi SET ROLE,
+│                      format angka) · views/ (9 halaman) · assets/ (diagram arsitektur)
+├── .streamlit/        tema & konfigurasi Streamlit
 ├── data/external/     snapshot S5 (riil) + kalender libur
 ├── data/sources/      keluaran generator (Excel, JSON)
 ├── datalake/          bronze/ silver/ quarantine/
