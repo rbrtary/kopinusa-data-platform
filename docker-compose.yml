@@ -23,6 +23,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kopinusa_pos"]
       interval: 5s
       retries: 20
+    restart: unless-stopped     # ikut menyala lagi setelah laptop di-restart
 
   mongo:                        # S4 - ulasan pelanggan (dokumen)
     image: mongo:8.0
@@ -32,6 +33,7 @@ services:
       test: ["CMD", "mongosh", "--quiet", "--eval", "db.adminCommand('ping').ok"]
       interval: 5s
       retries: 20
+    restart: unless-stopped     # ikut menyala lagi setelah laptop di-restart
 
   # ---------------- REPOSITORY ----------------
   dw-db:                        # Data Warehouse + gov + rt
@@ -47,6 +49,7 @@ services:
       test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d kopinusa_dw"]
       interval: 5s
       retries: 20
+    restart: unless-stopped     # ikut menyala lagi setelah laptop di-restart
 
   # ---------------- PEMBANGKIT DATA SUMBER (sekali jalan) ----------------
   seed:
