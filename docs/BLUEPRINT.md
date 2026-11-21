@@ -258,15 +258,27 @@ Kasir menyimpan transaksi (INSERT header + item, satu transaksi DB)
         └─► COMMIT → notifikasi terkirim
               └─► rt-processor (LISTEN): ambil item → validasi DQ realtime → petakan ke dimensi
                     → UPSERT dw.fact_sales_line & dw.fact_transaction (load_path='realtime')
-                    → update rt.kpi_today, catat latensi di rt.event_log, tandai outbox processed
+                    → KPI hari ini (view rt.v_kpi_today), catat latensi di rt.event_log, tandai outbox processed
                           └─► dashboard "Monitoring Realtime" refresh tiap 3 detik
 ```
 
 - **Outbox** = tabel event log seperti `transaction_events` di skrip dosen, ditambah kolom
   `processed_at`. Saat processor menyala ulang, ia memproses event yang belum ditandai →
   tidak ada event yang hilang walau NOTIFY tidak tahan banting.
-- **pos-simulator** memasukkan transaksi baru tiap beberapa detik (sesekali transaksi rusak
-  untuk mendemonstrasikan validasi realtime).
+- **pos-simulator** memasukkan transaksi baru tiap beberapa detik, hanya untuk outlet yang sedang
+  buka (sesekali transaksi rusak untuk mendemonstrasikan validasi realtime).
+- **Satu aturan, dua jalur.** rt-processor memakai aturan kritis yang sama dengan batch: V01
+  (qty 1..50) dan V03 (dalam jam buka, tidak di masa depan). Batch adalah penentu akhir (prinsip
+  Lambda): langkah `reconcile_speed_layer` menghapus baris `load_path='realtime'` yang tidak lolos
+  ke hasil bersih batch (ditolak atau dobel) dan mencatatnya di `rt.batch_correction` (aturan &
+  alasan), sedangkan baris realtime yang valid ditulis ulang menjadi `load_path='batch'`. Aturan
+  U01 (dobel karena retry kasir dalam 60 detik) memang hanya bisa diperiksa batch, karena processor
+  melihat satu event per waktu. Laporan integritas: event LOADED = transaksi live di DW + koreksi batch.
+- **Temuan pengujian (21 Nov 2026).** Versi awal simulator tetap bertransaksi saat outlet tutup
+  dan versi awal processor hanya memeriksa qty, sehingga ±6.800 transaksi malam masuk DW lewat
+  jalur realtime padahal ditolak batch (V03 S1 raw turun ke 95,98%). Diperbaiki dengan tiga poin
+  di atas; data uji yang terlanjur masuk dibersihkan sekali jalan dengan
+  `scripts/maintenance/01_…_pos.sql` dan `02_…_dw.sql` (kriteria sama di kedua database).
 - Pengujian memakai indikator dari materi dosen: latensi (< 5 ms sangat baik … > 100 ms perlu
   diperiksa), integritas (jumlah transaksi = jumlah event), `pg_notification_queue_usage()`, beban.
 
@@ -332,6 +344,14 @@ Teks ulasan bersih disimpan terpisah di `dw.review_text` (untuk drill-down), aga
 | `mart.weather_effect` | Direktur, Purchasing | penjualan pada kondisi hujan/tidak dan rentang suhu |
 | `mart.revenue_by_channel` | Keuangan | gross, komisi, net per kanal |
 
+**Dua lapis per mart.** `mart.mv_<nama>` adalah *materialized view* (hasil agregasi disimpan,
+di-refresh `mart.refresh_all()` di akhir setiap batch, `CONCURRENTLY` agar dashboard tetap bisa
+membaca). Pengguna membaca `mart.<nama>`, yaitu *view* di atasnya yang menyaring outlet dengan
+fungsi yang sama dengan RLS (`gov.visible_outlets`) — karena materialized view tidak mendukung RLS.
+Data hari berjalan (realtime) dibaca langsung dari `rt.v_kpi_today`; mart memuat data sampai
+batch terakhir (pola serving Lambda). Rekonsiliasi mart vs fakta wajib selisih 0
+(`scripts/demo/17_data_mart.sql`).
+
 ### 9.5 Sumber S1 — skema OLTP `kopinusa_pos.pos`
 
 `outlet`, `product`, `product_price_history`, `member`, `sales_transaction`
@@ -394,7 +414,7 @@ Brief mewajibkan minimal 3 dimensi; kita mengukur **keenam** dimensi dari materi
 | KPI | Rumus |
 |---|---|
 | Pendapatan kotor | Σ `gross_amount` (tidak termasuk batal) |
-| Pendapatan bersih | Σ `net_amount` − Σ komisi platform |
+| Pendapatan bersih | Σ `net_amount` (= kotor − diskon − komisi platform; sudah dihitung saat ETL) |
 | Jumlah transaksi | COUNT(DISTINCT transaksi) |
 | AOV (rata-rata nilai transaksi) | pendapatan kotor ÷ jumlah transaksi |
 | Waktu tunggu rata-rata & % lewat SLA | AVG(`wait_minutes`); % transaksi dengan `wait_minutes` > 8 |
@@ -454,28 +474,47 @@ Brief mewajibkan minimal 3 dimensi; kita mengukur **keenam** dimensi dari materi
 | `kn_etl` | akun layanan pipeline | tulis `staging`, `dw`, `rt`, log `gov` |
 | `kn_auditor` | Auditor | baca `gov.audit_log`, kebijakan; tidak bisa mengubah apa pun |
 
-`PUBLIC` dicabut dari semua skema. Dashboard login sebagai `kn_dashboard`, lalu memakai
-`SET ROLE` sesuai persona yang dipilih — sehingga saat demo terlihat langsung bahwa
-manajer Tembalang hanya melihat data Tembalang.
+`PUBLIC` dicabut dari semua skema. Semua persona mewarisi `kn_base` (baca skor DQ, katalog,
+lineage, kebijakan). Dashboard login sebagai `kn_dashboard` yang **NOINHERIT** (tidak punya hak
+sendiri), lalu memakai `SET ROLE` sesuai persona yang dipilih — sehingga saat demo terlihat
+langsung bahwa manajer Tembalang hanya melihat data Tembalang.
+
+**Row-Level Security** dipasang pada `dw.fact_transaction`, `dw.fact_sales_line`,
+`dw.fact_review`, `dw.review_text`, `dw.dim_outlet`, dan `rt.alert`. Kebijakannya memakai
+`gov.visible_outlet_keys(current_user)` yang membaca `gov.user_outlet_access` (pemetaan login
+manajer → outlet). `rt.v_kpi_today` memakai `security_invoker` sehingga ikut RLS. Hak teknis
+ditulis di `sql/dw/06_access_catalog.sql` (dicabut lalu diberikan ulang setiap migrasi agar
+deterministik) dan dapat dibandingkan dengan kebijakan tertulis (`gov.access_policy`) lewat
+`gov.v_effective_grants`.
 
 ### 12.3 Privasi & keamanan (Technology)
 
 - **Masking:** `v_customer_masked` → nama "B*** S***", HP "0812****7890", email "b***@gmail.com".
 - **Pseudonimisasi:** `dim_customer` hanya menyimpan hash; PII asli hanya di `secure.customer_pii`.
-- **Hak dihapus (UU PDP):** prosedur `gov.forget_customer(nomor_hp)` menganonimkan PII
-  pelanggan tanpa merusak angka penjualan.
+- **Akses PII asli:** hanya lewat `gov.read_customer_pii(hash, alasan)` (khusus Data Steward,
+  alasan wajib ≥ 10 karakter, selalu tercatat `READ_PII` di audit log).
+- **Hak dihapus (UU PDP):** `gov.forget_customer(nomor_hp)` menganonimkan PII pelanggan tanpa
+  merusak angka penjualan, lalu mencatat hash-nya di `gov.erasure_register`. Trigger
+  `trg_enforce_erasure` menjamin PII itu **tidak bisa terisi lagi** walaupun pipeline memuat
+  ulang dari sistem sumber.
 - **Rahasia:** password di file `.env` (tidak masuk Git; disediakan `.env.example`).
 
 ### 12.4 Kebijakan retensi (`gov.retention_policy`, dijalankan oleh `gov.apply_retention()`)
 
-| Data | Masa simpan | Setelah habis | Dasar |
-|---|---|---|---|
-| Fakta transaksi di DW | 10 tahun | arsip | kewajiban penyimpanan dokumen pembukuan (UU KUP) — *pasal diverifikasi saat menulis laporan* |
-| Raw di Bronze | 2 tahun | hapus | kebutuhan audit & pemrosesan ulang |
-| PII pelanggan | selama aktif + 2 tahun tidak aktif | anonimisasi | prinsip pembatasan penyimpanan, UU No. 27 Tahun 2022 (PDP) |
-| Teks ulasan | 3 tahun | hapus teks, simpan skor | minimisasi data |
-| Event log realtime | 90 hari | hapus | operasional |
-| Audit log | 5 tahun | arsip | akuntabilitas |
+| ID | Data | Masa simpan | Setelah habis | Dasar |
+|---|---|---|---|---|
+| RP01 | Fakta transaksi di DW | 10 tahun | arsip (manual, persetujuan Data Owner) | kewajiban penyimpanan dokumen pembukuan (UU KUP) — *pasal diverifikasi saat menulis laporan* |
+| RP02 | Raw di Bronze | 2 tahun | hapus partisi (`pipeline/retention.py`) | kebutuhan audit & pemrosesan ulang |
+| RP03 | PII pelanggan | selama aktif + 2 tahun tidak aktif | anonimisasi | prinsip pembatasan penyimpanan, UU No. 27 Tahun 2022 (PDP) |
+| RP04 | Teks ulasan | 3 tahun | hapus teks, simpan skor | minimisasi data |
+| RP05 | Event log realtime | 90 hari | hapus | operasional |
+| RP06 | Audit log | 5 tahun | arsip (manual, persetujuan Auditor) | akuntabilitas |
+| RP07 | Log karantina | 1 tahun | hapus | payload mentah disimpan secukupnya |
+
+`gov.apply_retention(dry_run, as_of)` bawaannya **dry-run** (hanya menghitung). Parameter
+`as_of` mensimulasikan "seandainya hari ini tanggal X" untuk menunjukkan efek kebijakan pada
+data 2026; eksekusi sungguhan dengan tanggal simulasi ditolak. Setiap eksekusi tercatat di
+`gov.retention_log`.
 
 ### 12.5 Metadata, lineage, audit
 
@@ -485,7 +524,13 @@ manajer Tembalang hanya melihat data Tembalang.
 - **Lineage** `gov.etl_run` & `gov.etl_step_log`: sumber → target, baris masuk/keluar/ditolak, durasi.
 - **Provenance** sumber eksternal: `_manifest.json` (URL, waktu ambil, checksum SHA-256).
 - **Audit trail** `gov.audit_log` lewat trigger: perubahan harga produk, perubahan master,
-  akses/perubahan PII — siapa, kapan, nilai lama vs baru.
+  kebijakan, pemetaan akses, akses/perubahan PII — siapa (persona aktif via `gov.actor()` +
+  akun login), kapan, nilai lama vs baru. Untuk PII hanya nama kolom yang dicatat, bukan
+  nilainya; upsert tanpa perubahan tidak dicatat; tidak ada role yang boleh UPDATE/DELETE
+  (append-only).
+- **Domain & peran** `gov.data_domain`; **katalog kolom** `gov.v_column_catalog` (dibangun dari
+  kamus sistem PostgreSQL + `gov.column_classification`); **kesegaran data**
+  `gov.v_data_freshness` untuk beranda dashboard.
 
 ---
 
@@ -512,9 +557,14 @@ kopinusa-data-platform/
 ├── docker-compose.yml · .env.example · Makefile · README.md
 ├── docker/            Dockerfile image Python proyek
 ├── sql/pos/           skema sumber S1 + trigger & outbox realtime
-├── sql/dw/            skema DW, ref, gov, secure, rt, mart, role & RLS
+├── sql/dw/            00 skema · 01 ref & gov · 02 star schema · 03 realtime
+│                      04 governance (role, RLS, privasi, audit, retensi) · 05 data mart
+│                      06 hak akses (GRANT) + katalog metadata
 ├── generator/         pembangkit data sumber ber-seed
-├── pipeline/          extract/ transform/ quality/ mdm/ nlp/ load/ realtime/ common/
+├── pipeline/          batch (ETL) · quality · mdm · nlp · retention · common
+├── realtime/          processor (LISTEN/NOTIFY) · pos_simulator · report
+├── scripts/           fetch_weather.py · demo/ (skrip bukti governance & mart, screenshot 11–17)
+│                      maintenance/ (pembersihan sekali jalan)
 ├── airflow/dags/      DAG kopinusa_daily_batch
 ├── dashboard/         aplikasi Streamlit
 ├── data/external/     snapshot S5 (riil) + kalender libur

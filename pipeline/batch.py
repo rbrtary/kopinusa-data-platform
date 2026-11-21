@@ -712,6 +712,31 @@ def run(full: bool = False) -> int:
         with log.step("load_facts_sales", "silver/sales", "dw.fact_transaction + fact_sales_line") as st:
             n1, n2 = load_facts(conn, tx, ln, km, mid2hash, phone2hash, log.run_id) if len(tx) else (0, 0)
             st.update(rows_in=len(tx), rows_out=n1, rows_rejected=0, note=f"{n2} baris item")
+        # Lambda: batch layer adalah penentu akhir. Transaksi POS yang DITOLAK batch tetapi
+        # sempat dimuat jalur realtime (speed layer) dihapus dari DW agar kedua jalur konsisten.
+        with log.step("reconcile_speed_layer", "silver/sales (S1) vs bronze/pos", "dw.fact_* load_path=realtime") as st:
+            # semua transaksi POS yang diekstrak tetapi TIDAK lolos ke hasil bersih
+            # (ditolak aturan kritis ATAU terdeteksi dobel)
+            rejected = sorted(set(trx.trx_id) - set(tx1.source_trx_id)) if len(trx) else []
+            rule_of = {r["key"]: r["rule"] for r in qrows["S1"]}           # yang tidak ada di sini = dobel (U01)
+            with conn.cursor() as cur:
+                cur.execute("DELETE FROM dw.fact_sales_line WHERE source_system = 'POS' AND load_path = 'realtime'"
+                            " AND source_trx_id = ANY(%s)", (rejected,))
+                cur.execute("DELETE FROM dw.fact_transaction WHERE source_system = 'POS' AND load_path = 'realtime'"
+                            " AND source_trx_id = ANY(%s)", (rejected,))
+                removed = cur.rowcount
+                # catat setiap event realtime berstatus LOADED yang kini tidak ada di DW karena koreksi batch
+                cur.execute("SELECT e.trx_id FROM rt.event_log e WHERE e.status = 'LOADED' AND e.trx_id = ANY(%s)"
+                            " AND NOT EXISTS (SELECT 1 FROM dw.fact_transaction f WHERE f.source_system = 'POS'"
+                            " AND f.source_trx_id = e.trx_id)", (rejected,))
+                corr = [(t, log.run_id, rule_of.get(t, "U01"),
+                         "dobel (retry kasir dalam 60 detik)" if t not in rule_of else "ditolak aturan kritis batch")
+                        for (t,) in cur.fetchall()]
+                cur.executemany("INSERT INTO rt.batch_correction (trx_id, run_id, rule_id, reason) VALUES"
+                                " (%s,%s,%s,%s) ON CONFLICT (trx_id) DO NOTHING", corr)
+            conn.commit()
+            st.update(rows_in=len(rejected), rows_out=removed, rows_rejected=0,
+                      note=f"{removed} transaksi realtime dikoreksi oleh batch")
         with log.step("load_fact_review", "silver/reviews", "dw.fact_review") as st:
             n3 = load_reviews(conn, rv, km, log.run_id)
             st.update(rows_in=len(rv), rows_out=n3, rows_rejected=0)
@@ -732,6 +757,13 @@ def run(full: bool = False) -> int:
         mark_files(conn, xl_files, log.run_id, xl_rows)
         mark_files(conn, dl_files, log.run_id, dl_rows)
         conn.commit()
+
+        # ---------------- SERVING: refresh data mart (BLUEPRINT §9.4)
+        with log.step("refresh_marts", "dw.fact_* + dw.dim_*", "mart.*") as st:
+            res = conn.execute("SELECT mart_name, row_count, duration_ms FROM mart.refresh_all()").fetchall()
+            conn.commit()
+            st.update(rows_in=None, rows_out=sum(r[1] for r in res), rows_rejected=0,
+                      note="; ".join(f"{m}={n} baris/{d} ms" for m, n, d in res))
         log.finish("SUCCESS")
         print(f"== Selesai: run #{log.run_id} SUCCESS ==")
         return 0

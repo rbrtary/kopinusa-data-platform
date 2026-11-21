@@ -72,6 +72,7 @@ services:
       POS_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@pos-db:5432/kopinusa_pos
       DW_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/kopinusa_dw
       MONGO_URI: mongodb://mongo:27017
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-kopinusa_dash}
     volumes: [./data:/app/data, ./datalake:/app/datalake]
     depends_on:
       seed: { condition: service_completed_successfully }

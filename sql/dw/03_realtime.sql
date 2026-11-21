@@ -37,3 +37,14 @@ LEFT JOIN dw.fact_transaction f
        ON f.outlet_key = o.outlet_key
       AND f.date_key = to_char(now() AT TIME ZONE 'Asia/Jakarta', 'YYYYMMDD')::int
 GROUP BY o.outlet_code, o.outlet_name, o.city;
+
+-- Koreksi batch layer atas speed layer (prinsip Lambda): transaksi yang sempat dimuat
+-- realtime tetapi tidak lolos batch (ditolak aturan kritis / terdeteksi dobel) dihapus
+-- dari fakta dan dicatat di sini, agar laporan integritas tetap bisa direkonsiliasi.
+CREATE TABLE IF NOT EXISTS rt.batch_correction (
+    trx_id       VARCHAR(40) PRIMARY KEY,
+    run_id       BIGINT NOT NULL,
+    rule_id      TEXT NOT NULL,                   -- V01 / V03 / U01
+    reason       TEXT NOT NULL,
+    corrected_at TIMESTAMPTZ NOT NULL DEFAULT clock_timestamp()
+);

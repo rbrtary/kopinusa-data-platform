@@ -37,8 +37,14 @@ def next_seq(cur, outlet: str, day: str) -> int:
     return cur.fetchone()[0] + 1
 
 
-def one_transaction(conn, rnd: random.Random, members: dict) -> str:
-    o = rnd.choice(MODERN)
+def open_outlets(now: datetime) -> list:
+    """Outlet POS modern yang sedang buka. Outlet tutup tidak menghasilkan transaksi (realistis,
+    dan sesuai aturan DQ V03 yang dipakai batch maupun rt-processor)."""
+    return [o for o in MODERN if o["open"] <= now.hour < o["close"]]
+
+
+def one_transaction(conn, rnd: random.Random, members: dict, outlets: list) -> str:
+    o = rnd.choice(outlets)
     now = datetime.now(WIB)
     day = now.strftime("%Y%m%d")
     with conn.cursor() as cur:
@@ -88,15 +94,29 @@ def main():
         for mid, home in cur.fetchall():
             members.setdefault(home, []).append(mid)
     if args.burst:
+        outlets = open_outlets(datetime.now(WIB))
+        if not outlets:
+            print(f"Semua outlet sedang tutup ({datetime.now(WIB):%H:%M} WIB). Uji beban hanya bisa saat jam buka "
+                  "(07.00-23.00 WIB).")
+            return
         t0 = time.perf_counter()
         for _ in range(args.burst):
-            one_transaction(conn, rnd, members)
+            one_transaction(conn, rnd, members, outlets)
         dt = time.perf_counter() - t0
         print(f"BURST selesai: {args.burst} transaksi dalam {dt:.1f} detik ({args.burst / dt:.0f} transaksi/detik)")
         return
     print(f"Simulator kasir aktif: {len(MODERN)} outlet, jeda {RT_MIN}-{RT_MAX} detik, {BAD_RATE:.0%} rusak")
+    closed_logged = False
     while True:
-        print(f"{datetime.now(WIB):%H:%M:%S}  INSERT {one_transaction(conn, rnd, members)}", flush=True)
+        outlets = open_outlets(datetime.now(WIB))
+        if not outlets:
+            if not closed_logged:
+                print(f"{datetime.now(WIB):%H:%M:%S}  semua outlet tutup - simulator menunggu jam buka", flush=True)
+                closed_logged = True
+            time.sleep(60)
+            continue
+        closed_logged = False
+        print(f"{datetime.now(WIB):%H:%M:%S}  INSERT {one_transaction(conn, rnd, members, outlets)}", flush=True)
         time.sleep(rnd.uniform(RT_MIN, RT_MAX))
 
 

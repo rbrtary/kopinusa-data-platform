@@ -31,7 +31,11 @@ def main():
         queue = pos.execute("SELECT pg_notification_queue_usage()").fetchone()[0]
         n, loaded, rejected = dw.execute("SELECT count(*), count(*) FILTER (WHERE status='LOADED'),"
                                          " count(*) FILTER (WHERE status='REJECTED') FROM rt.event_log").fetchone()
-        dw_rows = dw.execute("SELECT count(*) FROM dw.fact_transaction WHERE load_path='realtime'").fetchone()[0]
+        # transaksi live di DW, apa pun load_path-nya (batch berikutnya menulis ulang baris realtime -> 'batch')
+        dw_rows = dw.execute("SELECT count(*) FROM dw.fact_transaction WHERE source_system = 'POS'"
+                             " AND source_trx_id LIKE 'TRX-%%-L%%'").fetchone()[0]
+        corrected = dw.execute("SELECT count(*) FROM rt.batch_correction c JOIN rt.event_log e USING (trx_id)"
+                               " WHERE e.status = 'LOADED'").fetchone()[0]
         lat = dw.execute("""
             SELECT count(*), avg(latency_ms), percentile_cont(0.5) WITHIN GROUP (ORDER BY latency_ms),
                    percentile_cont(0.95) WITHIN GROUP (ORDER BY latency_ms), max(latency_ms),
@@ -55,8 +59,9 @@ def main():
         print(f"     transaksi live di POS : {live}")
         print(f"     event di outbox       : {outbox} (belum diproses: {pending})")
         print(f"     event diproses        : {n} = {loaded} masuk DW + {rejected} ditolak validasi")
-        print(f"     baris realtime di DW  : {dw_rows}")
-        ok = live == outbox == n and loaded == dw_rows and pending == 0
+        print(f"     transaksi live di DW  : {dw_rows}" + (f" (+ {corrected} dikoreksi batch: lihat rt.batch_correction)"
+                                                         if corrected else ""))
+        ok = live == outbox == n and loaded == dw_rows + corrected and pending == 0
         print(f"     status                : {'LULUS - tidak ada event hilang/ganda' if ok else 'PERIKSA'}")
         print(" [3] ANTREAN NOTIFY")
         print(f"     pg_notification_queue_usage() = {queue:.6f} ({queue * 100:.4f}% dari kapasitas)")

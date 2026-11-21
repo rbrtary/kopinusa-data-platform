@@ -4,7 +4,8 @@ Stream processor (speed layer): LISTEN 'kopinusa_sales' di POS -> validasi -> Da
 Alur per event:
   1. terima notifikasi (payload: event_id, trx_id, outlet, total, created_at)
   2. ambil header + item transaksi dari POS
-  3. validasi DQ realtime (qty 1..50, produk dikenal)  -> tidak valid: REJECTED + alert + karantina
+  3. validasi DQ realtime — aturan SAMA dengan batch: qty 1..50 (V01), waktu dalam jam buka outlet &
+     tidak di masa depan (V03), produk dikenal -> tidak valid: REJECTED + alert + karantina
   4. petakan ke kunci dimensi (outlet, kanal, bayar, produk versi harga yang berlaku, pelanggan)
   5. UPSERT ke dw.fact_transaction & dw.fact_sales_line (load_path='realtime')
   6. catat latensi di rt.event_log, tandai outbox processed_at
@@ -48,6 +49,7 @@ class KeyCache:
     def __init__(self, dw):
         q = lambda s: dw.execute(s).fetchall()
         self.outlet = dict(q("SELECT outlet_code, outlet_key FROM dw.dim_outlet"))
+        self.hours = {c: (o, h) for c, o, h in q("SELECT outlet_code, open_hour, close_hour FROM dw.dim_outlet")}
         self.channel = dict(q("SELECT channel_code, channel_key FROM dw.dim_channel"))
         self.payment = dict(q("SELECT method, payment_key FROM dw.dim_payment"))
         self.product = {}
@@ -75,6 +77,10 @@ def process(pos, dw, cache, ev: dict, via: str, received: datetime) -> str:
 
     # ---- validasi DQ realtime
     errors = [f"baris {ln}: qty {q} tidak valid" for ln, _, q, _ in items if not 1 <= q <= 50]
+    open_h, close_h = cache.hours[outlet]
+    time_bad = not open_h <= wib.hour < close_h or created > datetime.now(timezone.utc)
+    if time_bad:                                          # V03: sama persis dengan aturan batch
+        errors.insert(0, f"waktu {wib:%H:%M} WIB di luar jam buka {open_h:02d}-{close_h:02d} atau di masa depan")
     errors += [f"baris {ln}: produk {c} tidak dikenal" for ln, c, _, _ in items if cache.product_key(c, d) is None]
     if not items:
         errors.append("transaksi tanpa item")
@@ -86,7 +92,8 @@ def process(pos, dw, cache, ev: dict, via: str, received: datetime) -> str:
             dw.execute("INSERT INTO rt.alert (outlet_code, alert_type, severity, message) VALUES (%s,%s,%s,%s)",
                        (outlet, "TRANSAKSI_TIDAK_VALID", "WARNING", f"{trx_id}: {msg}"))
             dw.execute("INSERT INTO gov.quarantine_log (run_id, source, record_key, rule_id, reason, payload) VALUES"
-                       " (NULL, 'RT', %s, 'V01', %s, %s)", (trx_id, msg, json.dumps({"event_id": ev["event_id"]})))
+                       " (NULL, 'RT', %s, %s, %s, %s)", (trx_id, "V03" if time_bad else "V01", msg,
+                                                     json.dumps({"event_id": ev["event_id"]})))
         else:
             e164 = mdm.normalize_phone(phone)
             ckey = cache.customer.get(mdm.customer_hash(e164)) if e164 else None

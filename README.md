@@ -3,8 +3,9 @@
 Enterprise Data System end-to-end untuk jaringan kedai kopi multi-outlet (perusahaan fiktif).
 Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono (24.K3.0012).
 
-> Status: **Tahap 1 — desain** (prototipe dibangun pada Tahap 2). Panduan menjalankan
-> lengkap akan tersedia di `docs/INSTALL.md`.
+> Status: **Tahap 2 — prototipe**. Sudah berjalan: sumber data S1–S5, ETL batch + DQ + MDM + NLP,
+> Data Warehouse, jalur realtime, tata kelola (governance) + data mart. Berikutnya: dashboard &
+> Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
 
 ## Ringkasnya
 
@@ -19,10 +20,10 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
   katalog metadata, lineage, audit trail.
 - **Dashboard**: Streamlit — deskriptif, diagnostik, prediktif (regresi), preskriptif.
 
-## Menjalankan (tahap sumber data)
+## Menjalankan
 
 ```bash
-docker compose up -d --build        # pos-db, mongo, dw-db + seed (data sumber) + etl (pipeline batch)
+docker compose up -d --build        # pos-db, mongo, dw-db + seed + etl + rt-processor + pos-simulator
 docker compose logs -f seed         # tunggu sampai muncul "Sumber data siap."
 docker compose logs -f etl          # tunggu sampai muncul "Selesai: run #... SUCCESS"
 ```
@@ -30,6 +31,28 @@ docker compose logs -f etl          # tunggu sampai muncul "Selesai: run #... SU
 Seed membangkitkan data S1–S4 secara deterministik (`SEED=2026`) lalu mengisi
 PostgreSQL POS dan MongoDB. Ringkasan jumlah baris dan "penyakit data" yang ditanam:
 `data/sources/_generation_report.json`.
+
+### Uji jalur realtime
+
+```bash
+docker compose logs -f rt-processor                              # event masuk tiap 2-6 detik
+docker compose exec rt-processor python -m realtime.report       # latensi & integritas
+```
+
+### Tata kelola & data mart
+
+Setiap skrip memperlihatkan satu aspek governance (hasilnya dipakai sebagai bukti di laporan):
+
+```bash
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/11_rls_manajer.sql
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/12_hak_akses_persona.sql
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/13_privasi_pii.sql
+docker compose exec -T dw-db psql -U postgres     -d kopinusa_dw < scripts/demo/14_hak_dihapus_uu_pdp.sql
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/15_retensi.sql
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/16_katalog_audit.sql
+docker compose exec -T dw-db psql -U kn_dashboard -d kopinusa_dw < scripts/demo/17_data_mart.sql
+docker compose run --rm --no-deps etl python -m pipeline.retention --as-of 2029-12-01   # retensi (dry-run)
+```
 
 ## Dokumentasi
 

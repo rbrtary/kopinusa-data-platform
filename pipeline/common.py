@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pandas as pd
 import psycopg
+from psycopg import sql
 
 ROOT = Path(__file__).resolve().parent.parent
 SOURCES = ROOT / "data" / "sources"
@@ -21,6 +22,8 @@ POS_DSN = os.getenv("POS_DSN", "postgresql://postgres:kopinusa@localhost:5433/ko
 MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
 # Salt hashing nomor HP. Di produksi disimpan sebagai rahasia; nilai bawaan dipakai agar replikasi identik.
 CUSTOMER_SALT = os.getenv("CUSTOMER_SALT", "kopinusa-2026")
+# Password akun aplikasi dashboard (role kn_dashboard). Disimpan di .env, bukan di SQL/Git.
+DASHBOARD_DB_PASSWORD = os.getenv("DASHBOARD_DB_PASSWORD", "kopinusa_dash")
 
 
 def dw_connect(autocommit: bool = False) -> psycopg.Connection:
@@ -31,6 +34,8 @@ def migrate(conn: psycopg.Connection) -> None:
     """Menjalankan semua DDL di sql/dw secara berurutan (semuanya idempoten)."""
     for f in sorted((ROOT / "sql" / "dw").glob("*.sql")):
         conn.execute(f.read_text(encoding="utf-8"))
+    # Rahasia tidak ditulis di berkas SQL: password dashboard diambil dari environment
+    conn.execute(sql.SQL("ALTER ROLE kn_dashboard WITH LOGIN PASSWORD {}").format(sql.Literal(DASHBOARD_DB_PASSWORD)))
     conn.commit()
 
 
