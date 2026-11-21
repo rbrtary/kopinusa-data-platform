@@ -3,9 +3,10 @@
 Enterprise Data System end-to-end untuk jaringan kedai kopi multi-outlet (perusahaan fiktif).
 Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono (24.K3.0012).
 
-> Status: **Tahap 2 — prototipe**. Sudah berjalan: sumber data S1–S5, ETL batch + DQ + MDM + NLP,
-> Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman,
-> orkestrasi Airflow. Panduan instalasi & verifikasi replikasi: [`docs/INSTALL.md`](docs/INSTALL.md).
+> Status: **lengkap**. Seluruh komponen berjalan dan lulus uji: sumber data S1–S5, ETL batch + DQ +
+> MDM + NLP, Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman,
+> orkestrasi Airflow, serta uji replikasi dari clone bersih. Panduan instalasi & verifikasi
+> replikasi: [`docs/INSTALL.md`](docs/INSTALL.md). Dataset siap periksa: [`dataset/`](dataset/).
 
 ## Ringkasnya
 
@@ -32,6 +33,14 @@ docker compose run --rm --no-deps etl python -m pipeline.checks replikasi   # ha
 Seed membangkitkan data S1–S4 secara deterministik (`SEED=2026`) lalu mengisi
 PostgreSQL POS dan MongoDB. Ringkasan jumlah baris dan "penyakit data" yang ditanam:
 `data/sources/_generation_report.json`.
+
+### Dataset
+
+Seluruh data sumber yang dipakai (S1–S5, 41 berkas, ± 63 MB setelah diekstrak) tersedia sebagai
+[`dataset/dataset_kopinusa_seed2026.zip`](dataset/dataset_kopinusa_seed2026.zip) (10,5 MB) beserta
+keterangan isi dan checksum di [`dataset/README.md`](dataset/README.md). Paket ini hanya untuk
+diperiksa tanpa Docker; menjalankan platform tidak memerlukannya karena `seed` membangkitkan ulang
+data yang identik.
 
 ### Uji jalur realtime
 

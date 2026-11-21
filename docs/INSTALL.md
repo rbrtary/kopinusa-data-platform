@@ -196,6 +196,7 @@ Semua kasus di bawah benar-benar terjadi selama pengembangan.
 |---|---|---|
 | `data/external/` | snapshot cuaca Open-Meteo (riil) + kalender libur & alias referensi | ya |
 | `data/sources/` | keluaran generator (CSV POS, Excel kasir lama, JSON GoFood/GrabFood, ulasan JSONL) | tidak (dibangkitkan ulang deterministik) |
+| `dataset/dataset_kopinusa_seed2026.zip` | salinan siap periksa `data/sources/` + `data/external/` (SEED=2026) dengan keterangan & checksum; tidak dipakai saat instalasi | ya |
 | `datalake/` | Bronze (mentah), Silver (bersih, Parquet), Quarantine | tidak |
 | volume Docker `kopinusa_pos_data`, `kopinusa_dw_data`, `kopinusa_mongo_data` | isi database POS, Data Warehouse (+ metadata Airflow), MongoDB | tidak |
 
