@@ -4,8 +4,8 @@ Enterprise Data System end-to-end untuk jaringan kedai kopi multi-outlet (perusa
 Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono (24.K3.0012).
 
 > Status: **Tahap 2 — prototipe**. Sudah berjalan: sumber data S1–S5, ETL batch + DQ + MDM + NLP,
-> Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman.
-> Berikutnya: orkestrasi Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
+> Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman,
+> orkestrasi Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
 
 ## Ringkasnya
 
@@ -78,6 +78,29 @@ yang tidak boleh dilihat persona tersebut tampil sebagai peringatan 🔒 dari da
 
 Setelah mengubah kode atau `requirements.txt`: `docker compose build` lalu
 `docker compose up -d --no-deps dashboard`.
+
+### Orkestrasi Airflow (opsional)
+
+Airflow memakai *profile* tersendiri sehingga tidak ikut menyala pada `docker compose up` biasa.
+
+```bash
+docker compose --profile airflow build airflow       # sekali saja (± 5-10 menit)
+docker compose --profile airflow up -d airflow       # lalu buka http://localhost:8080
+docker compose logs -f airflow                       # tunggu sampai muncul api-server & scheduler berjalan
+```
+
+Login dengan user `admin` dan password `AIRFLOW_ADMIN_PASSWORD` (bawaan `kopinusa_airflow`).
+DAG `kopinusa_daily_batch` (5 task: cek sumber → ETL → verifikasi DQ → kesegaran mart → retensi)
+awalnya dalam keadaan *paused*: aktifkan dengan toggle, atau jalankan sekali dengan tombol *Trigger*.
+Waktu di UI bawaan UTC; klik ikon jam `+00:00` di kiri bawah dan pilih `Asia/Jakarta`.
+
+Setiap pemeriksaan juga bisa dijalankan manual tanpa Airflow:
+
+```bash
+docker compose run --rm --no-deps etl python -m pipeline.checks sources
+docker compose run --rm --no-deps etl python -m pipeline.checks dq
+docker compose run --rm --no-deps etl python -m pipeline.checks freshness
+```
 
 ## Dokumentasi
 

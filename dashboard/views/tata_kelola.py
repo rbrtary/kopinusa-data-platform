@@ -81,12 +81,28 @@ with tabs[1], lib.guarded("lineage ETL (gov.etl_step_log)"):
         st.dataframe(lib.styled(tb, ints=["Baris masuk", "Baris keluar", "Ditolak"], dec={"Durasi (detik)": 1}),
                      hide_index=True, use_container_width=True)
     st.markdown("**Riwayat run** (batch & cek realtime)")
+
+    def pemicu(row) -> str:
+        """Siapa yang memicu run (dicatat batch di gov.etl_run.note sebagai 'pemicu: ...')."""
+        note = row.note or ""
+        if note.startswith("pemicu: airflow:scheduled__"):
+            return "Airflow · terjadwal"
+        if note.startswith("pemicu: airflow:"):
+            return "Airflow · manual (Trigger)"
+        if note.startswith("pemicu: "):
+            return "manual (CLI)"
+        return "" if row.pipeline == "realtime_check" else "–"
+
+    runs["pemicu"] = runs.apply(pemicu, axis=1)
     runs["durasi"] = (pd.to_datetime(runs.finished_at) - pd.to_datetime(runs.started_at)).dt.total_seconds()
     runs["mulai"] = pd.to_datetime(runs.started_at).dt.tz_convert(lib.TZ).dt.strftime("%d-%m-%Y %H:%M:%S")
-    tr = runs[["run_id", "pipeline", "status", "mulai", "durasi", "note"]].rename(columns={
-        "run_id": "Run", "pipeline": "Pipeline", "status": "Status", "mulai": "Mulai (WIB)", "durasi": "Durasi (detik)",
-        "note": "Catatan"}).assign(Catatan=lambda x: x.Catatan.fillna(""))
-    st.dataframe(lib.styled(tr, dec={"Durasi (detik)": 1}), hide_index=True, use_container_width=True)
+    tr = runs[["run_id", "pipeline", "pemicu", "status", "mulai", "durasi", "note"]].rename(columns={
+        "run_id": "Run", "pipeline": "Pipeline", "pemicu": "Dipicu oleh", "status": "Status", "mulai": "Mulai (WIB)",
+        "durasi": "Durasi (detik)", "note": "Catatan"}).assign(Catatan=lambda x: x.Catatan.fillna(""))
+    st.dataframe(lib.styled(tr, dec={"Durasi (detik)": 1}), hide_index=True, use_container_width=True,
+                 column_config={"Catatan": st.column_config.TextColumn(width="large")})
+    st.caption("*Dipicu oleh* dibaca dari `gov.etl_run.note`: Airflow menyertakan run_id DAG (mis. "
+               "`airflow:scheduled__…`) saat menjalankan batch. Tanda – = run sebelum pencatatan pemicu ditambahkan.")
 
 # ------------------------------------------------------------------ 3. akses & RLS
 SIM_ROLES = [("Direktur", "kn_executive")] + [(f"Manajer {lib.OUTLETS[c]}", f"mgr_{c.lower()}") for c in lib.OUTLETS] + [

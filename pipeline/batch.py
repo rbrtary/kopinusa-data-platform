@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import argparse
 import hashlib
+import os
 import warnings
 import json
 import re
@@ -33,6 +34,8 @@ from pipeline.quality import DQRecorder
 # pandas.read_sql dengan koneksi psycopg berfungsi baik; peringatan "gunakan SQLAlchemy" disembunyikan
 warnings.filterwarnings("ignore", message="pandas only supports SQLAlchemy")
 WIB = "Asia/Jakarta"
+# Siapa yang memicu run ini (lineage). Airflow mengisinya dengan run_id DAG; tanpa itu = manual.
+TRIGGER = os.getenv("ETL_TRIGGER", "manual")
 CHANNELS = [(1, "DINE_IN", "Makan di tempat", "Offline", 0), (2, "TAKEAWAY", "Bawa pulang", "Offline", 0),
             (3, "WALK_IN", "Offline (kasir lama, tak terinci)", "Offline", 0),
             (4, "GOFOOD", "GoFood", "Delivery", 0.20), (5, "GRABFOOD", "GrabFood", "Delivery", 0.20)]
@@ -106,9 +109,17 @@ def attach_master_price(df: pd.DataFrame, prices: pd.DataFrame, date_col="date")
 
 
 # =========================================================================== S1 POS
+WATERMARK_LOOKBACK = timedelta(minutes=10)
+
+
 def extract_pos(conn, log, ingest, full):
-    wm = None if full else conn.execute("SELECT last_value FROM gov.etl_watermark WHERE source='S1'").fetchone()
-    since = wm[0] if wm else "1900-01-01"
+    # Batas ekstraksi inkremental = watermark - 10 menit (lookback): transaksi yang di-commit sedikit
+    # terlambat tetap terambil; baris yang terbaca ulang aman karena pemuatan memakai upsert.
+    # least(..., updated_at): bila watermark tersimpan terlanjur di masa depan (data kotor), batasnya
+    # kembali ke waktu batch terakhir dijalankan sehingga tidak ada transaksi yang terlewat.
+    wm = None if full else conn.execute("SELECT least(last_value::timestamptz, updated_at) FROM gov.etl_watermark "
+                                        "WHERE source='S1'").fetchone()
+    since = wm[0] - WATERMARK_LOOKBACK if wm else "1900-01-01"
     with log.step("extract_S1_pos", "pos-db kopinusa_pos", "bronze/pos") as st:
         with psycopg.connect(POS_DSN) as pos:
             trx = pd.read_sql("SELECT * FROM pos.sales_transaction WHERE updated_at > %(s)s ORDER BY trx_id",
@@ -747,10 +758,14 @@ def run(full: bool = False) -> int:
         target = int(last.last_key.max()) if last.last_key.notna().any() else 0
         dq.record("T02", "Batch", "clean", len(last), (last.last_key >= target).sum())
         dq.flush()
-        if len(trx):
+        # Watermark hanya dari baris yang waktunya tidak di masa depan: data kotor bertanggal masa depan
+        # (aturan V03) tetap diekstrak & dikarantina, tetapi tidak boleh menggeser watermark.
+        upd = pd.to_datetime(trx.updated_at, utc=True) if len(trx) else pd.Series(dtype="datetime64[ns, UTC]")
+        upd = upd[upd <= pd.Timestamp.now(tz="UTC")]
+        if len(upd):
             conn.execute("INSERT INTO gov.etl_watermark (source, last_value) VALUES ('S1', %s) ON CONFLICT (source) "
                          "DO UPDATE SET last_value=EXCLUDED.last_value, updated_at=clock_timestamp()",
-                         (str(pd.to_datetime(trx.updated_at, utc=True).max()),))
+                         (str(upd.max()),))
         if rv_last:
             conn.execute("INSERT INTO gov.etl_watermark (source, last_value) VALUES ('S4', %s) ON CONFLICT (source) "
                          "DO UPDATE SET last_value=EXCLUDED.last_value, updated_at=clock_timestamp()", (rv_last,))
@@ -764,13 +779,13 @@ def run(full: bool = False) -> int:
             conn.commit()
             st.update(rows_in=None, rows_out=sum(r[1] for r in res), rows_rejected=0,
                       note="; ".join(f"{m}={n} baris/{d} ms" for m, n, d in res))
-        log.finish("SUCCESS")
-        print(f"== Selesai: run #{log.run_id} SUCCESS ==")
+        log.finish("SUCCESS", f"pemicu: {TRIGGER}")
+        print(f"== Selesai: run #{log.run_id} SUCCESS (pemicu: {TRIGGER}) ==")
         return 0
     except Exception as exc:
         conn.rollback()
         dq.flush()
-        log.finish("FAILED", str(exc)[:500])
+        log.finish("FAILED", f"pemicu: {TRIGGER} | {str(exc)[:450]}")
         print(f"== GAGAL: {exc}")
         raise
 

@@ -117,6 +117,47 @@ services:
       dw-db: { condition: service_healthy }
     restart: unless-stopped
 
+  # ---------------- ORKESTRASI (opsional): docker compose --profile airflow up -d airflow ----------------
+  airflow:                      # Apache Airflow 3.3.2 -> http://localhost:8080 (user: admin)
+    build: { context: ., dockerfile: docker/airflow.Dockerfile }
+    image: kopinusa-airflow:latest
+    profiles: ["airflow"]       # tidak ikut menyala pada "docker compose up" biasa (hemat RAM)
+    user: "${HOST_UID:-1000}:0"
+    environment:
+      # --- Airflow: metadata disimpan di database "airflow" pada dw-db
+      AIRFLOW__DATABASE__SQL_ALCHEMY_CONN: postgresql+psycopg2://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/airflow
+      AIRFLOW_DB_ADMIN_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/postgres
+      AIRFLOW__CORE__EXECUTOR: LocalExecutor
+      AIRFLOW__CORE__DAGS_FOLDER: /opt/kopinusa/airflow/dags
+      AIRFLOW__CORE__LOAD_EXAMPLES: "False"
+      AIRFLOW__CORE__DEFAULT_TIMEZONE: Asia/Jakarta
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_USERS: admin:admin
+      AIRFLOW__CORE__SIMPLE_AUTH_MANAGER_PASSWORDS_FILE: /opt/airflow/passwords.json
+      AIRFLOW_ADMIN_PASSWORD: ${AIRFLOW_ADMIN_PASSWORD:-kopinusa_airflow}
+      # --- pipeline yang dipanggil DAG (interpreter terpisah, lihat docker/airflow.Dockerfile)
+      KOPINUSA_HOME: /opt/kopinusa
+      KOPINUSA_PYTHON: /opt/kopinusa-venv/bin/python
+      POS_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@pos-db:5432/kopinusa_pos
+      DW_DSN: postgresql://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-kopinusa}@dw-db:5432/kopinusa_dw
+      MONGO_URI: mongodb://mongo:27017
+      DASHBOARD_DB_PASSWORD: ${DASHBOARD_DB_PASSWORD:-kopinusa_dash}
+      HOME: /tmp
+    volumes:
+      - ./:/opt/kopinusa:ro                    # kode & data sumber: hanya dibaca
+      - ./datalake:/opt/kopinusa/datalake      # satu-satunya folder yang ditulis pipeline
+    ports: ["8080:8080"]
+    depends_on:                 # sumber & DW harus sehat; tidak bergantung pada seed/etl
+      pos-db: { condition: service_healthy }
+      mongo: { condition: service_healthy }
+      dw-db: { condition: service_healthy }
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/api/v2/monitor/health', timeout=5)"]
+      interval: 30s
+      timeout: 10s
+      start_period: 90s
+      retries: 5
+    restart: unless-stopped
+
 volumes:
   pos_data:
   dw_data:

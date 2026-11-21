@@ -222,6 +222,41 @@ terhitung dua kali; batch malam hari sekaligus mengoreksi (rekonsiliasi) hasil j
 
 ### 8.1 Jalur batch — DAG Airflow `kopinusa_daily_batch` (02.00 WIB)
 
+**Tingkat orkestrasi (Airflow 3.3.2, `airflow/dags/kopinusa_daily_batch.py`).** DAG hanya mengatur
+urutan, jadwal, retry, dan pencatatan; logikanya ada di modul `pipeline.*` sehingga tetap bisa
+dijalankan manual tanpa Airflow.
+
+```
+cek_sumber ─► etl_batch ─► verifikasi_dq ─► cek_kesegaran_mart ─► laporan_retensi
+ (retry 2×)    (retry 1×)   (tanpa retry: pemeriksaan deterministik)
+```
+
+| Task | Perintah | Lolos bila | Jika gagal |
+|---|---|---|---|
+| `cek_sumber` | `pipeline.checks sources` | DW, S1 POS, S4 MongoDB terjangkau; folder S2/S3 ada; snapshot S5 & referensi lengkap | ETL tidak dijalankan (task hilir `upstream_failed`), tidak ada data setengah jadi |
+| `etl_batch` | `pipeline.batch` (inkremental) | run tercatat SUCCESS di `gov.etl_run` | run FAILED + alasan di `gov.etl_run.note` |
+| `verifikasi_dq` | `pipeline.checks dq --trigger …` | run yang dipicu DAG ini SUCCESS & tidak ada aturan kritis di bawah ambang | data tidak dinyatakan siap pakai |
+| `cek_kesegaran_mart` | `pipeline.checks freshness --trigger …` | 6 mart terisi & rekonsiliasi mart vs fakta (5 ukuran) selisih 0 | dashboard berisiko menampilkan angka salah |
+| `laporan_retensi` | `pipeline.retention` | dry-run RP01–RP07 tercatat di `gov.retention_log` | — |
+
+Keputusan desain:
+- **Jadwal** `0 2 * * *` zona `Asia/Jakarta` (gerai tutup 23.00); `catchup=False` (hari yang terlewat
+  tidak dijalankan ulang satu per satu, batch inkremental sudah mengambil semua data baru);
+  `max_active_runs=1` (dua batch tidak boleh berjalan bersamaan).
+- **Lineage Airflow → database.** Setiap task menerima `ETL_TRIGGER=airflow:<run_id>`; batch
+  menyimpannya di `gov.etl_run.note` (mis. `pemicu: airflow:scheduled__2026-11-20T19:00:00+00:00`),
+  dan task verifikasi menilai run batch yang *persis* dipicu DAG run tersebut.
+- **Image `kopinusa-airflow`** dibangun dari `python:3.12-slim` (sama dengan image pipeline):
+  Airflow dipasang dengan *constraints* resmi Apache, sedangkan dependensi pipeline di virtualenv
+  terpisah agar versi pandas/numpy dsb. tidak bentrok.
+- **Mode standalone + LocalExecutor** dalam satu container (± 1–1,5 GB RAM) karena prototipe
+  berjalan di satu laptop; metadata Airflow di database `airflow` pada `dw-db`. Service diberi
+  *profile* `airflow` sehingga tidak ikut menyala pada `docker compose up` biasa.
+- **Keamanan:** login wajib (user `admin`, password dari `.env`); repo di-mount *read-only*, hanya
+  `datalake/` yang bisa ditulis.
+
+**Tingkat pipeline (di dalam task `etl_batch`):**
+
 ```
 extract_pos ─┐
 extract_excel ─┤
@@ -233,7 +268,7 @@ extract_weather ─┘                                                          
 
 | Tahap | Isi | Keluaran |
 |---|---|---|
-| **Extract** | S1 inkremental berdasarkan watermark `updated_at`; S2 file baru; S3 JSON; S4 dokumen baru; S5 snapshot | salinan mentah di `datalake/bronze/<sumber>/ingest_date=…/` |
+| **Extract** | S1 inkremental berdasarkan watermark `updated_at` (mundur 10 menit / *lookback*; baris bertanggal masa depan tidak menggeser watermark); S2 file baru; S3 JSON; S4 dokumen baru; S5 snapshot | salinan mentah di `datalake/bronze/<sumber>/ingest_date=…/` |
 | **DQ profile (raw)** | menjalankan aturan §10 pada data mentah | skor "sebelum" di `gov.dq_result` |
 | **Transform** | standarisasi tipe/format/zona waktu, pemetaan skema per platform, MDM produk/outlet/pelanggan, pembersihan, deduplikasi | `datalake/silver/*.parquet` + tabel `staging` |
 | **NLP ulasan** | normalisasi slang, sentimen leksikon, deteksi aspek | kolom terstruktur ulasan |
@@ -249,6 +284,19 @@ paling cocok untuk tiap langkah.
 
 **Idempoten:** menjalankan ulang DAG untuk tanggal yang sama menghasilkan isi DW yang sama
 (tiap baris punya `batch_id`; fakta memakai kunci alami + upsert). Ini syarat replikasi.
+
+**Temuan pengujian Airflow (bahan Laporan Akhir).** Saat DAG pertama kali diuji dengan mode
+inkremental, batch tidak mengambil satu pun transaksi POS baru. Penyebabnya: watermark S1
+dihitung dari `max(updated_at)` *semua* baris yang diekstrak, termasuk data kotor bertanggal
+masa depan (16-10-2027, yang memang ditanam untuk aturan V03), sehingga watermark melompat ke
+2027 dan semua transaksi sesudahnya terlewat. Masalah ini tidak terlihat sebelumnya karena
+service `etl` selalu berjalan dengan `--full`. Perbaikan: (1) watermark hanya dihitung dari baris
+yang waktunya tidak di masa depan; (2) ekstraksi mundur 10 menit dari watermark untuk menangkap
+transaksi yang di-commit sedikit terlambat (aman karena pemuatan memakai upsert); (3) watermark
+yang terlanjur di masa depan otomatis dibatasi ke waktu batch terakhir. Setelah perbaikan, run
+inkremental mengekstrak 57 transaksi baru (6 dikarantina, 1 dobel, 50 dimuat) dan watermark
+kembali wajar. Pelajaran: data kotor tidak hanya merusak isi laporan, tetapi juga bisa merusak
+*metadata* pipeline itu sendiri.
 
 ### 8.2 Jalur realtime — event-driven (pengembangan dari materi Realtime)
 
@@ -564,24 +612,24 @@ data 2026; eksekusi sungguhan dengan tanggal simulasi ditolak. Setiap eksekusi t
 | `rt-processor` | image Python proyek | LISTEN/NOTIFY → DW | — |
 | `pos-simulator` | image Python proyek | kasir simulasi (transaksi live) | — |
 | `dashboard` | image Python proyek | Streamlit | 8501 |
-| `airflow` | apache/airflow (versi dikunci di Tahap 2) | orkestrasi DAG | 8080 |
+| `airflow` | `kopinusa-airflow` (Airflow 3.3.2 di atas python:3.12-slim; *profile* `airflow`) | orkestrasi DAG (standalone, LocalExecutor); metadata di database `airflow` pada `dw-db` | 8080 |
 
 ### 13.2 Struktur repository
 
 ```
 kopinusa-data-platform/
 ├── docker-compose.yml · .env.example · Makefile · README.md
-├── docker/            Dockerfile image Python proyek
+├── docker/            python.Dockerfile (seed/etl/realtime/dashboard) · airflow.Dockerfile
 ├── sql/pos/           skema sumber S1 + trigger & outbox realtime
 ├── sql/dw/            00 skema · 01 ref & gov · 02 star schema · 03 realtime
 │                      04 governance (role, RLS, privasi, audit, retensi) · 05 data mart
 │                      06 hak akses (GRANT) + katalog metadata
 ├── generator/         pembangkit data sumber ber-seed
-├── pipeline/          batch (ETL) · quality · mdm · nlp · retention · common
+├── pipeline/          batch (ETL) · quality · mdm · nlp · retention · checks (pemeriksaan DAG) · common
 ├── realtime/          processor (LISTEN/NOTIFY) · pos_simulator · report
 ├── scripts/           fetch_weather.py · demo/ (skrip bukti governance & mart, screenshot 11–17)
 │                      maintenance/ (pembersihan sekali jalan)
-├── airflow/dags/      DAG kopinusa_daily_batch
+├── airflow/          dags/kopinusa_daily_batch.py (DAG 5 task) · start.sh (siapkan DB metadata + login)
 ├── dashboard/         aplikasi Streamlit: app.py (navigasi + persona) · lib.py (koneksi SET ROLE,
 │                      format angka) · views/ (9 halaman) · assets/ (diagram arsitektur)
 ├── .streamlit/        tema & konfigurasi Streamlit
