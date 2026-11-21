@@ -3,6 +3,7 @@
     python -m pipeline.checks sources                     # semua sumber bisa dijangkau? ada data baru?
     python -m pipeline.checks dq        [--trigger ID]    # run batch SUCCESS & tidak ada aturan kritis gagal?
     python -m pipeline.checks freshness [--trigger ID]    # mart ter-refresh & cocok dengan tabel fakta?
+    python -m pipeline.checks replikasi                   # hasil instalasi sama dengan angka yang diharapkan?
 
 --trigger: penanda pemicu yang sama dengan variabel ETL_TRIGGER saat batch dijalankan (Airflow
 mengisinya dengan run_id DAG). Dengan begitu pemeriksaan menilai run batch yang PERSIS dipicu oleh
@@ -224,10 +225,105 @@ def check_freshness(trigger: str | None) -> int:
     return 0
 
 
+# --------------------------------------------------------------------------- 4. replikasi
+# Data historis (1 Mei - 31 Okt 2026) dibangkitkan generator ber-seed (SEED=2026) + snapshot cuaca
+# riil yang ikut di repo, sehingga hasil instalasi di komputer mana pun harus SAMA PERSIS dengan
+# angka di bawah (diukur dari clone bersih). Transaksi realtime (ID "...-L...", mulai 20 Nov)
+# dikecualikan agar pemeriksaan tetap valid walaupun simulator kasir sudah berjalan lama.
+LIVE = "TRX-%%-L%%"
+EXPECTED = [
+    ("POS", "transaksi sumber S1",
+     "SELECT count(*) FROM pos.sales_transaction WHERE trx_id NOT LIKE '" + LIVE + "'", 162_146),
+    ("POS", "item transaksi sumber S1",
+     "SELECT count(*) FROM pos.sales_item WHERE trx_id NOT LIKE '" + LIVE + "'", 286_764),
+    ("POS", "member", "SELECT count(*) FROM pos.member", 5_059),
+    ("DW", "transaksi di DW (semua sumber)",
+     "SELECT count(*) FROM dw.fact_transaction WHERE source_trx_id NOT LIKE '" + LIVE + "'", 263_390),
+    ("DW", "transaksi tidak batal Mei-Okt",
+     "SELECT count(*) FROM dw.fact_transaction WHERE NOT is_cancelled AND trx_ts < '2026-11-01 00:00+07'", 261_773),
+    ("DW", "pendapatan kotor Mei-Okt (Rp)",
+     "SELECT sum(gross_amount) FROM dw.fact_transaction WHERE NOT is_cancelled AND trx_ts < '2026-11-01 00:00+07'",
+     13_366_379_000),
+    ("DW", "pendapatan bersih Mei-Okt (Rp)",
+     "SELECT sum(net_amount) FROM dw.fact_transaction WHERE NOT is_cancelled AND trx_ts < '2026-11-01 00:00+07'",
+     12_800_463_100),
+    ("DW", "ulasan (S4) setelah dedup & validasi", "SELECT count(*) FROM dw.fact_review", 4_274),
+    ("DW", "pelanggan golden record (MDM)", "SELECT count(*) FROM dw.dim_customer", 6_100),
+    ("DW", "rata-rata skor DQ raw (run penuh terakhir)",
+     "SELECT round(avg(score), 2) FROM gov.dq_result WHERE stage = 'raw' AND run_id = (SELECT max(run_id) "
+     "FROM gov.etl_run WHERE pipeline = 'kopinusa_daily_batch (full)' AND status = 'SUCCESS')", 86.23),
+]
+# Tata kelola: hak akses ditegakkan database (persona -> hasil yang diharapkan)
+GOVERNANCE = [
+    ("Manajer Tembalang hanya melihat 1 gerai (RLS)", "mgr_smg02",
+     "SELECT count(DISTINCT outlet_code) FROM mart.daily_outlet_kpi", 1),
+    ("Direktur melihat 6 gerai", "kn_executive", "SELECT count(DISTINCT outlet_code) FROM mart.daily_outlet_kpi", 6),
+    ("Marketing ditolak membaca transaksi", "kn_marketing", "SELECT count(*) FROM dw.fact_transaction", "DITOLAK"),
+    ("Direktur ditolak membaca PII mentah", "kn_executive", "SELECT count(*) FROM secure.customer_pii", "DITOLAK"),
+    ("Auditor boleh membaca audit log", "kn_auditor", "SELECT 1 FROM gov.audit_log LIMIT 1", "BOLEH"),
+]
+
+
+def check_replication() -> int:
+    print("== Verifikasi replikasi: hasil instalasi vs angka yang diharapkan (SEED=2026) ==")
+    failed = []
+    try:
+        pos, dw = psycopg.connect(POS_DSN, connect_timeout=10), psycopg.connect(DW_DSN, connect_timeout=10)
+    except psycopg.OperationalError as e:
+        print(f"== GAGAL: database belum bisa dihubungi ({str(e).splitlines()[0][:120]}).\n"
+              "   Pastikan pos-db dan dw-db berstatus healthy: docker compose ps ==")
+        return 1
+    with pos, dw:
+        run = dw.execute("SELECT run_id, finished_at FROM gov.etl_run WHERE pipeline = 'kopinusa_daily_batch (full)' "
+                         "AND status = 'SUCCESS' ORDER BY run_id DESC LIMIT 1").fetchone()
+        if run is None:
+            print("== GAGAL: belum ada run batch penuh yang sukses (jalankan: docker compose run --rm etl) ==")
+            return 1
+        line(OK, "run batch penuh terakhir", f"run #{run[0]} SUCCESS, selesai {run[1].astimezone():%d-%m-%Y %H:%M}")
+        print("  -- data (harus sama persis di komputer mana pun)")
+        for db, label, q, want in EXPECTED:
+            got = (pos if db == "POS" else dw).execute(q).fetchone()[0]
+            got = float(got) if isinstance(want, float) else int(got or 0)
+            ok = got == want
+            fmt = (lambda v: desimal(v).strip()) if isinstance(want, float) else ribu
+            line(OK if ok else FAIL, label, f"diharapkan {fmt(want)} | hasil {fmt(got)}")
+            if not ok:
+                failed.append(label)
+        print("  -- tata kelola (ditegakkan PostgreSQL)")
+        for label, role, q, want in GOVERNANCE:
+            try:
+                with dw.transaction():
+                    dw.execute(f'SET LOCAL ROLE "{role}"')                 # role dari daftar tetap di atas
+                    val = dw.execute(q).fetchone()
+                got = "BOLEH" if want == "BOLEH" else (val[0] if val else None)
+            except psycopg.errors.InsufficientPrivilege:
+                got = "DITOLAK"
+            ok = got == want
+            line(OK if ok else FAIL, label, f"diharapkan {want} | hasil {got}")
+            if not ok:
+                failed.append(label)
+        try:
+            dw.execute("SELECT 1 FROM pg_roles WHERE rolname = 'kn_dashboard' AND rolcanlogin").fetchone()[0]
+            line(OK, "akun aplikasi dashboard", "kn_dashboard ada dan bisa login")
+        except TypeError:
+            failed.append("kn_dashboard")
+            line(FAIL, "akun aplikasi dashboard", "role kn_dashboard tidak ada")
+    print()
+    rc = check_freshness(None)
+    if rc:
+        failed.append("rekonsiliasi mart")
+    print()
+    if failed:
+        print("== HASIL: GAGAL (" + ", ".join(failed) + ") ==")
+        return 1
+    print("== HASIL: LULUS - instalasi identik dengan lingkungan pengembang ==")
+    return 0
+
+
 if __name__ == "__main__":
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("check", choices=["sources", "dq", "freshness"])
+    ap.add_argument("check", choices=["sources", "dq", "freshness", "replikasi"])
     ap.add_argument("--trigger", default=None, help="penanda pemicu (ETL_TRIGGER) run batch yang dicek")
     a = ap.parse_args()
     sys.exit({"sources": check_sources, "dq": lambda: check_dq(a.trigger),
-              "freshness": lambda: check_freshness(a.trigger)}[a.check]())
+              "freshness": lambda: check_freshness(a.trigger), "replikasi": check_replication}[a.check]())

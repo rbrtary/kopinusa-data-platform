@@ -5,7 +5,7 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
 
 > Status: **Tahap 2 — prototipe**. Sudah berjalan: sumber data S1–S5, ETL batch + DQ + MDM + NLP,
 > Data Warehouse, jalur realtime, tata kelola (governance) + data mart, dashboard 9 halaman,
-> orkestrasi Airflow. Panduan menjalankan lengkap akan tersedia di `docs/INSTALL.md`.
+> orkestrasi Airflow. Panduan instalasi & verifikasi replikasi: [`docs/INSTALL.md`](docs/INSTALL.md).
 
 ## Ringkasnya
 
@@ -26,6 +26,7 @@ Final Project mata kuliah **Enterprise Data System** — Robert Aryawan Hartono 
 docker compose up -d --build        # pos-db, mongo, dw-db + seed + etl + rt-processor + pos-simulator + dashboard
 docker compose logs -f seed         # tunggu sampai muncul "Sumber data siap."
 docker compose logs -f etl          # tunggu sampai muncul "Selesai: run #... SUCCESS"
+docker compose run --rm --no-deps etl python -m pipeline.checks replikasi   # harus: HASIL: LULUS
 ```
 
 Seed membangkitkan data S1–S4 secara deterministik (`SEED=2026`) lalu mengisi
@@ -106,6 +107,7 @@ docker compose run --rm --no-deps etl python -m pipeline.checks freshness
 
 | Dokumen | Isi |
 |---|---|
+| [`docs/INSTALL.md`](docs/INSTALL.md) | instalasi dari nol, verifikasi replikasi satu perintah, Airflow, mematikan & membersihkan, pemecahan masalah |
 | [`docs/BLUEPRINT.md`](docs/BLUEPRINT.md) | desain lengkap: masalah bisnis, arsitektur, star schema, aturan DQ, governance |
 | [`docs/SETUP_LAPTOP.md`](docs/SETUP_LAPTOP.md) | menyiapkan Docker, Git, dan mengambil data cuaca riil |
 
