@@ -184,7 +184,10 @@ def check_freshness(trigger: str | None) -> int:
         if step is None or step[1] is None:
             print(f"== GAGAL: run #{run_id} tidak me-refresh data mart ==")
             return 1
-        cutoff = step[0]
+        # Batas rekonsiliasi = waktu snapshot refresh mart terakhir (watermark 'MART', dicatat saat
+        # tabel fakta dikunci). Instalasi lama tanpa watermark memakai awal langkah refresh.
+        wm = conn.execute("SELECT last_value::timestamptz FROM gov.etl_watermark WHERE source = 'MART'").fetchone()
+        cutoff = wm[0] if wm else step[0]
         line(OK, "Refresh mart", f"run #{run_id}, selesai {step[1].astimezone():%d-%m-%Y %H:%M:%S}, {ribu(step[2])} baris")
         failed = []
         for m in MARTS:
@@ -193,8 +196,8 @@ def check_freshness(trigger: str | None) -> int:
             if not n:
                 failed.append(m)
 
-        # Rekonsiliasi mart vs fakta. Batas = awal refresh: hanya baris yang sudah ada di DW saat
-        # snapshot refresh diambil (transaksi realtime yang masuk selama/sesudah refresh dikecualikan).
+        # Rekonsiliasi mart vs fakta. Batas = snapshot refresh: hanya baris yang sudah ada di DW saat
+        # tabel fakta dikunci untuk refresh (transaksi realtime sesudahnya dikecualikan).
         recon = conn.execute("""
             WITH f AS (SELECT * FROM dw.fact_transaction WHERE NOT is_cancelled
                          AND trx_ts <= %(c)s AND loaded_at <= %(c)s),

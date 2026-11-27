@@ -775,7 +775,16 @@ def run(full: bool = False) -> int:
 
         # ---------------- SERVING: refresh data mart (BLUEPRINT §9.4)
         with log.step("refresh_marts", "dw.fact_* + dw.dim_*", "mart.*") as st:
+            # Enam mart di-refresh berurutan (+/- 6 detik). Tanpa kunci, transaksi realtime yang masuk
+            # di tengah refresh hanya terbaca oleh mart yang di-refresh belakangan -> antar-mart tidak
+            # konsisten. SHARE MODE menahan INSERT jalur realtime sampai COMMIT (baca tetap jalan),
+            # sehingga semua mart melihat isi fakta yang sama. Waktu snapshot disimpan sebagai
+            # watermark 'MART' untuk rekonsiliasi di pipeline.checks.
+            conn.execute("LOCK TABLE dw.fact_transaction, dw.fact_sales_line IN SHARE MODE")
+            snap = conn.execute("SELECT clock_timestamp()").fetchone()[0]
             res = conn.execute("SELECT mart_name, row_count, duration_ms FROM mart.refresh_all()").fetchall()
+            conn.execute("INSERT INTO gov.etl_watermark (source, last_value) VALUES ('MART', %s) ON CONFLICT (source) "
+                         "DO UPDATE SET last_value=EXCLUDED.last_value, updated_at=clock_timestamp()", (snap.isoformat(),))
             conn.commit()
             st.update(rows_in=None, rows_out=sum(r[1] for r in res), rows_rejected=0,
                       note="; ".join(f"{m}={n} baris/{d} ms" for m, n, d in res))
