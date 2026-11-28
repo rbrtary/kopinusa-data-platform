@@ -204,17 +204,20 @@ Semua kasus di bawah benar-benar terjadi selama pengembangan.
 
 ## 9. Catatan uji replikasi
 
-Dua uji dari *clone* bersih GitHub ke database kosong, 21 Nov 2026:
+Tiga uji dari *clone* bersih GitHub ke database kosong, 21 dan 28 Nov 2026:
 
 | Uji | Lingkungan | Durasi | Hasil `pipeline.checks replikasi` |
 |---|---|---|---|
 | 1 | lingkungan uji terpisah, commit `8cc408e` | seed ± 1 menit, ETL ± 2 menit | **LULUS** |
 | 2 | laptop pengembang (Ubuntu 26.04, 16 GB RAM), commit `aed33cf`, proyek terpisah `docker compose -p knuji` | build ± 6 menit, seed ± 5 menit, ETL ± 14 menit | **LULUS** (screenshot 37) |
+| 3 | laptop pengembang, commit `c8921ca` (versi final), proyek terpisah `docker compose -p knuji` | seed ± 5 menit, ETL ± 15 menit | **LULUS** |
 
-Kedua uji menghasilkan angka identik dengan instalasi pengembang (screenshot 04, 07, 22):
+Ketiga uji menghasilkan angka identik dengan instalasi pengembang (screenshot 04, 07, 22):
 162.146 transaksi POS, 263.390 transaksi di Data Warehouse, Rp13.366.379.000 pendapatan kotor
 Mei–Oktober, 6.100 pelanggan *golden record*, dan skor DQ raw 86,23%. Pada uji 2, 255 transaksi
-realtime sudah masuk selama pengujian dan verifikasi tetap LULUS (data live dikecualikan).
+realtime sudah masuk selama pengujian dan verifikasi tetap LULUS (data live dikecualikan). Pada uji 3,
+rekonsiliasi kelima ukuran mart selisih 0 walaupun 364 transaksi realtime masuk sesudah refresh, dan
+dua uji beban `--burst 300` yang berjalan bersamaan dengan `pos-simulator` selesai tanpa error.
 
 Untuk mengulang uji ini tanpa mengganggu instalasi utama (port harus bebas):
 
