@@ -186,6 +186,8 @@ Semua kasus di bawah benar-benar terjadi selama pengembangan.
 | `permission denied` saat seed menulis `data/sources` | UID/GID komputer bukan 1000 | isi `HOST_UID`/`HOST_GID` di `.env` dengan `id -u` / `id -g`, lalu `docker compose up -d --build` |
 | `permission denied … docker.sock` | user belum anggota grup `docker` | `sudo usermod -aG docker $USER`, logout lalu login lagi ([`SETUP_LAPTOP.md`](SETUP_LAPTOP.md)) |
 | `docker compose run etl …` ikut menjalankan seed & ETL penuh | tanpa `--no-deps`, dependensi ikut dijalankan | tambahkan `--no-deps` |
+| `docker compose start rt-processor` ikut menjalankan ulang seed & ETL penuh (± 2 menit) | `start` juga menyalakan layanan di `depends_on` | `docker compose up -d --no-deps rt-processor` |
+| `UniqueViolation … sales_transaction_pkey` saat `--burst` | simulator versi sebelum 28 Nov (nomor urut tidak atomik) | `docker compose build seed` lalu `docker compose up -d --no-deps --force-recreate pos-simulator` |
 | Log Airflow berhenti dengan `getpwuid(): uid not found` | image Airflow dibangun dari versi sebelum perbaikan | `docker compose --profile airflow build airflow` lalu `up -d airflow` |
 | Perubahan kode tidak terlihat | image lama masih dipakai | `docker compose build` lalu `docker compose up -d --no-deps --force-recreate <service>` |
 | `pipeline.checks replikasi` GAGAL pada ukuran data | data sumber berbeda dari bawaan (mis. `SEED` atau berkas `data/` diubah) | instal ulang bersih: `docker compose down -v`, hapus folder `data/sources` dan isi `datalake/`, lalu §2 |

@@ -32,9 +32,18 @@ PRODUCTS = [(p[0], p[5], p[7]) for p in C.PRODUCTS]          # kode, harga terki
 WEIGHTS = [w for _, _, w in PRODUCTS]
 
 
-def next_seq(cur, outlet: str, day: str) -> int:
-    cur.execute("SELECT count(*) FROM pos.sales_transaction WHERE trx_id LIKE %s", (f"TRX-{outlet}-{day}-L%",))
-    return cur.fetchone()[0] + 1
+def next_seq(cur, outlet: str, day: str, day_start: datetime) -> int:
+    """Nomor urut berikutnya untuk outlet & hari ini. Dipanggil DI DALAM transaksi: advisory lock
+    per outlet-hari membuat dua simulator yang berjalan bersamaan (mis. service pos-simulator +
+    uji beban --burst) mengantre, sehingga tidak pernah membangkitkan trx_id yang sama."""
+    prefix = f"TRX-{outlet}-{day}-L"
+    cur.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (prefix,))
+    # filter outlet + created_at memakai indeks idx_trx_outlet_time (hanya baris outlet itu sejak
+    # awal hari ini), bukan memindai seluruh tabel; LIKE tetap menjamin hanya ID live hari ini.
+    cur.execute("SELECT coalesce(max(substring(trx_id FROM '-L([0-9]+)$')::int), 0) + 1"
+                " FROM pos.sales_transaction WHERE outlet_code = %s AND created_at >= %s AND trx_id LIKE %s",
+                (outlet, day_start, prefix + "%"))
+    return cur.fetchone()[0]
 
 
 def open_outlets(now: datetime) -> list:
@@ -47,8 +56,8 @@ def one_transaction(conn, rnd: random.Random, members: dict, outlets: list) -> s
     o = rnd.choice(outlets)
     now = datetime.now(WIB)
     day = now.strftime("%Y%m%d")
+    day_start = now.replace(hour=0, minute=0, second=0, microsecond=0)   # 00.00 WIB hari ini
     with conn.cursor() as cur:
-        trx_id = f"TRX-{o['code']}-{day}-L{next_seq(cur, o['code'], day):05d}"
         picks = rnd.choices(PRODUCTS, weights=WEIGHTS, k=rnd.choice([1, 1, 2, 2, 3]))
         lines = {}
         for code, price, _ in picks:
@@ -63,6 +72,7 @@ def one_transaction(conn, rnd: random.Random, members: dict, outlets: list) -> s
         discount = round(subtotal * 0.05) if member else 0
         wait = max(1.0, rnd.gauss(4.0, 1.2))
         with conn.transaction():                         # header + item = satu transaksi DB
+            trx_id = f"TRX-{o['code']}-{day}-L{next_seq(cur, o['code'], day, day_start):05d}"
             cur.execute(
                 "INSERT INTO pos.sales_transaction (trx_id, outlet_code, cashier_id, member_id, channel, payment_method,"
                 " created_at, served_at, subtotal, discount_amount, total_amount, status, updated_at) VALUES "

@@ -327,6 +327,14 @@ Kasir menyimpan transaksi (INSERT header + item, satu transaksi DB)
   jalur realtime padahal ditolak batch (V03 S1 raw turun ke 95,98%). Diperbaiki dengan tiga poin
   di atas; data uji yang terlanjur masuk dibersihkan sekali jalan dengan
   `scripts/maintenance/01_…_pos.sql` dan `02_…_dw.sql` (kriteria sama di kedua database).
+- **Temuan pengujian (27 Nov 2026).** Uji beban `--burst` yang dijalankan bersamaan dengan service
+  `pos-simulator` gagal dengan `UniqueViolation` pada `sales_transaction_pkey`. Penyebabnya: nomor
+  urut transaksi diambil dari `count(*) + 1` di luar transaksi INSERT, sehingga dua simulator bisa
+  mendapat nomor yang sama, dan setiap pengambilan memindai seluruh tabel (±66 ms). Perbaikan:
+  nomor diambil di dalam transaksi INSERT dengan *advisory lock* per gerai-hari
+  (`pg_advisory_xact_lock`) dan `max()` yang memakai indeks `idx_trx_outlet_time` (±0,9 ms).
+  Uji ulang: 3 burst × 300 transaksi paralel menghasilkan 900 ID unik tanpa error, dan satu burst
+  ±10× lebih cepat.
 - Pengujian memakai indikator dari materi dosen: latensi (< 5 ms sangat baik … > 100 ms perlu
   diperiksa), integritas (jumlah transaksi = jumlah event), `pg_notification_queue_usage()`, beban.
 
@@ -399,6 +407,14 @@ fungsi yang sama dengan RLS (`gov.visible_outlets`) — karena materialized view
 Data hari berjalan (realtime) dibaca langsung dari `rt.v_kpi_today`; mart memuat data sampai
 batch terakhir (pola serving Lambda). Rekonsiliasi mart vs fakta wajib selisih 0
 (`scripts/demo/17_data_mart.sql`).
+
+**Satu snapshot untuk semua mart.** Keenam mart di-refresh berurutan (± 6 detik). Selama itu
+tabel fakta dikunci `SHARE MODE`: dashboard tetap bisa membaca, sedangkan INSERT dari jalur
+realtime menunggu sampai refresh selesai, sehingga semua mart dibangun dari isi fakta yang sama.
+Waktu snapshot disimpan sebagai watermark `MART` di `gov.etl_watermark` dan menjadi batas
+rekonsiliasi `pipeline.checks`. *Temuan pengujian (27 Nov 2026):* tanpa kunci ini rekonsiliasi
+pernah gagal (selisih Rp22.000 dan 1 item) karena satu transaksi realtime masuk setelah
+`mv_daily_outlet_kpi` di-refresh tetapi sebelum `mv_menu_engineering` dan `mv_revenue_by_channel`.
 
 ### 9.5 Sumber S1 — skema OLTP `kopinusa_pos.pos`
 
@@ -644,19 +660,20 @@ kopinusa-data-platform/
 
 ## 14. Pengujian — rencana & hasil
 
-Seluruh uji dijalankan pada 20–21 Nov 2026 di laptop pengembang (Ubuntu 26.04, Docker Compose).
+Seluruh uji dijalankan pada 20–21 Nov 2026 di laptop pengembang (Ubuntu 26.04, Docker Compose);
+uji ulang 27 Nov 2026 setelah dua perbaikan (§8.2 dan §9.4).
 Kolom *Bukti* merujuk nomor screenshot di `dokumen/screenshot/KETERANGAN.md`.
 
 | Uji | Cara | Lulus jika | Hasil | Bukti |
 |---|---|---|---|---|
 | Fungsional end-to-end | DAG Airflow penuh (5 task) | semua task hijau; 5 sumber masuk DW | ✅ 5 task Success dalam 1 menit; S1–S5 termuat (263.390 transaksi, 4.274 ulasan, cuaca 13.248 jam) | 06, 07, 32 |
 | Rekonsiliasi sumber → DW | baris sumber = bersih + karantina + duplikat dibuang (`gov.etl_step_log`) | selisih 0 | ✅ S1: 162.146 = 161.364 + 295 karantina + 487 dobel; S2: 113.036 = 111.883 + 232 karantina + 921 baris kosong/ringkasan/dobel; S4: 4.365 = 4.274 + 21 karantina + 70 dobel | 06, Lineage dashboard |
-| Rekonsiliasi DW → mart | `pipeline.checks freshness` (5 ukuran) | selisih 0 | ✅ selisih 0 pada kelima ukuran | 17, 34, 37 |
+| Rekonsiliasi DW → mart | `pipeline.checks freshness` (5 ukuran) | selisih 0 | ✅ selisih 0 pada kelima ukuran; tetap 0 saat jalur realtime aktif (27 Nov, setelah kunci refresh §9.4) | 17, 34, 37 |
 | Kualitas data | skor raw vs clean per dimensi (`gov.dq_result`) | aturan kritis ≥ ambang sesudah pembersihan | ✅ 0 aturan kritis gagal; rata-rata 86,23% → 98,46%; Consistency 57,8% → 100% | 28, 33 |
 | Realtime: latensi | commit POS → diterima processor | p95 < 100 ms | ✅ median 2,00 ms, p95 2,81 ms (uji beban); p95 ujung-ke-ujung 16,56 ms (dashboard) | 10, 20, 23 |
 | Realtime: integritas | transaksi POS = event outbox = baris DW + ditolak | sama persis | ✅ 1.103 = 1.103 = 1.082 + 21 (1 dikoreksi batch sebagai dobel) | 20 |
 | Realtime: ketahanan | matikan processor, kasir tetap bertransaksi, nyalakan lagi | tidak ada event hilang | ✅ 40 event tertunda diproses lewat *catch-up* outbox | 09 |
-| Realtime: beban | burst 300 transaksi; `pg_notification_queue_usage()` | antrean aman, tanpa error | ✅ 300 transaksi sekaligus, antrean NOTIFY 0% dari kapasitas, T01 = 100% | 10 |
+| Realtime: beban | burst 300 transaksi; `pg_notification_queue_usage()` | antrean aman, tanpa error | ✅ 300 transaksi sekaligus, antrean NOTIFY 0% dari kapasitas, T01 = 100%; 3 burst × 300 paralel: 900 ID unik tanpa error (setelah perbaikan §8.2) | 10 |
 | Konsistensi batch vs realtime | aturan V03 di kedua jalur; batch menjadi penentu akhir | tidak ada transaksi ditolak batch tetapi tersimpan dari realtime | ✅ setelah perbaikan; koreksi dicatat di `rt.batch_correction` | 18, 19 |
 | Akses & privasi | query sama sebagai 11 persona; PII; hak dihapus | hanya data yang diizinkan terlihat | ✅ RLS 1 gerai per manajer, PII mentah ditolak semua persona, akses PII tercatat audit | 11–14, 29, 30 |
 | Retensi | dry-run RP01–RP07 "seandainya 1-12-2029" | menghitung tanpa menghapus; eksekusi palsu ditolak | ✅ | 15 |

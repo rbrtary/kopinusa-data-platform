@@ -47,6 +47,15 @@ data yang identik.
 ```bash
 docker compose logs -f rt-processor                              # event masuk tiap 2-6 detik
 docker compose exec rt-processor python -m realtime.report       # latensi & integritas
+
+# uji beban: 300 transaksi secepatnya (boleh paralel dengan pos-simulator)
+docker compose run --rm --no-deps pos-simulator python -m realtime.pos_simulator --burst 300
+
+# uji ketahanan: processor mati, kasir tetap bertransaksi, lalu catch-up dari outbox
+docker compose stop rt-processor
+docker compose run --rm --no-deps pos-simulator python -m realtime.pos_simulator --burst 20
+docker compose up -d --no-deps rt-processor
+docker compose logs rt-processor | grep -E "catch-up|aktif"          # "catch-up outbox: N event"
 ```
 
 ### Tata kelola & data mart
