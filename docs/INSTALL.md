@@ -167,7 +167,7 @@ otomatis** — kecuali Anda sendiri yang menghentikannya.
 | Tujuan | Perintah |
 |---|---|
 | Matikan semuanya (tetap mati walau komputer di-restart; data aman) | `docker compose --profile airflow stop` |
-| Nyalakan lagi | `docker compose up -d pos-db mongo dw-db rt-processor pos-simulator dashboard` (+ `docker compose --profile airflow up -d airflow` bila perlu) |
+| Nyalakan lagi | `docker compose up -d --no-deps pos-db mongo dw-db rt-processor pos-simulator dashboard` (+ `docker compose --profile airflow up -d airflow` bila perlu); `--no-deps` mencegah seed & ETL penuh ikut berjalan ulang |
 | Hapus container & semua image yang dipakai proyek (data database tetap) | `docker compose --profile airflow down --rmi all` |
 | Hapus **semuanya** termasuk isi database | `docker compose --profile airflow down -v --rmi all` lalu `docker builder prune` (cache build) |
 
